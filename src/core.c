@@ -61,7 +61,8 @@ FREENECTAPI int freenect_shutdown(freenect_context *ctx)
 {
 	while (ctx->first) {
 		FN_NOTICE("Device %p open during shutdown, closing...\n", ctx->first);
-		freenect_close_device(ctx->first);
+		int res = freenect_close_device(ctx->first);
+		if (res < 0) return res;
 	}
 
 	fnusb_shutdown(&ctx->usb);
@@ -212,7 +213,8 @@ FREENECTAPI int freenect_close_device(freenect_device *dev)
 	int res;
 
 	if (dev->usb_cam.dev) {
-		freenect_camera_teardown(dev);
+		res = freenect_camera_teardown(dev);
+		if (res < 0) return res;
 	}
 
 	res = fnusb_close_subdevices(dev);

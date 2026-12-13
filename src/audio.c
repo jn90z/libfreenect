@@ -148,22 +148,26 @@ void freenect_set_audio_out_callback(freenect_device *dev, freenect_audio_out_cb
 
 int freenect_start_audio(freenect_device* dev) {
 	freenect_context *ctx = dev->parent;
-	int res;
+	int res = -1;
+	int i;
 
 	if (dev->audio.running)
 		return -1;
 
 	// Allocate buffers
 	dev->audio.audio_out_ring = (freenect_sample_51*)malloc(256 * sizeof(freenect_sample_51));
+	if (!dev->audio.audio_out_ring) goto fail_buffers;
 	memset(dev->audio.audio_out_ring, 0, 256 * sizeof(freenect_sample_51));
 	dev->audio.cancelled_buffer = (int16_t*)malloc(256*sizeof(int16_t));
+	if (!dev->audio.cancelled_buffer) goto fail_buffers;
 	memset(dev->audio.cancelled_buffer, 0, 256*sizeof(int16_t));
-	int i;
 	for(i = 0; i < 4; i++) {
 		dev->audio.mic_buffer[i] = (int32_t*)malloc(256*sizeof(int32_t));
+		if (!dev->audio.mic_buffer[i]) goto fail_buffers;
 		memset(dev->audio.mic_buffer[i], 0, 256*sizeof(int32_t));
 	}
 	dev->audio.in_unknown = malloc(48); // amount of data in small transfer
+	if (!dev->audio.in_unknown) goto fail_buffers;
 
 	// Set initial parameter values
 	dev->audio.ring_reader_idx = 0;

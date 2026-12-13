@@ -112,6 +112,7 @@ typedef struct {
 
 // These allow clients to export registration parameters; proper docs will
 // come later
+// On allocation failure, the returned registration table pointers are all NULL.
 FREENECTAPI freenect_registration freenect_copy_registration(freenect_device* dev);
 FREENECTAPI int freenect_destroy_registration(freenect_registration* reg);
 
