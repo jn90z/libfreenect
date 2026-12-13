@@ -217,6 +217,11 @@ FREENECTAPI int freenect_close_device(freenect_device *dev)
 		if (res < 0) return res;
 	}
 
+	if (dev->audio.running) {
+		res = freenect_stop_audio(dev);
+		if (res < 0) return res;
+	}
+
 	res = fnusb_close_subdevices(dev);
 	if (res < 0) {
 		FN_ERROR("fnusb_close_subdevices failed: %d\n", res);

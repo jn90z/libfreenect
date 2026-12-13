@@ -192,7 +192,11 @@ int freenect_start_audio(freenect_device* dev) {
 	res = fnusb_start_iso(&dev->usb_audio, &dev->audio_out_isoc, iso_out_callback, 0x02, NUM_XFERS, PKTS_PER_XFER, 76);
 	if (res < 0) {
 		FN_ERROR("audio: failed to start isochronous OUT stream: %d\n", res);
-		fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
+		int stop_res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
+		if (stop_res < 0) {
+			dev->audio.running = 1; /* Pending IN transfers still own buffers. */
+			return stop_res;
+		}
 		goto fail_buffers;
 	}
 
@@ -223,7 +227,6 @@ int freenect_stop_audio(freenect_device* dev) {
 
 	// Stop isochronous transfers
 	// Note: I'm not sure how to make this work if there's partial failure.
-	dev->audio.running = 0;
 	res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
 	if (res < 0) {
 		FN_ERROR("audio: failed to stop isochronous IN stream: %d\n", res);
@@ -235,6 +238,7 @@ int freenect_stop_audio(freenect_device* dev) {
 		return res;
 	}
 
+	dev->audio.running = 0;
 	// Free buffers
 	if (dev->audio.audio_out_ring)
 		free(dev->audio.audio_out_ring);

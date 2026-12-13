@@ -1085,8 +1085,8 @@ int freenect_stop_depth(freenect_device *dev)
 	if (!dev->depth.running)
 		return -1;
 
-	dev->depth.running = 0;
-	write_register(dev, 0x06, 0x00); // stop depth stream
+	if (!dev->depth_isoc.dead && !dev->usb_cam.device_dead)
+		write_register(dev, 0x06, 0x00); // stop depth stream
 
 	res = fnusb_stop_iso(&dev->usb_cam, &dev->depth_isoc);
 	if (res < 0) {
@@ -1094,6 +1094,7 @@ int freenect_stop_depth(freenect_device *dev)
 		return res;
 	}
 
+	dev->depth.running = 0;
 	freenect_destroy_registration(&(dev->registration));
 	stream_freebufs(ctx, &dev->depth);
 	return 0;
@@ -1107,8 +1108,8 @@ int freenect_stop_video(freenect_device *dev)
 	if (!dev->video.running)
 		return -1;
 
-	dev->video.running = 0;
-	write_register(dev, 0x05, 0x00); // stop video stream
+	if (!dev->video_isoc.dead && !dev->usb_cam.device_dead)
+		write_register(dev, 0x05, 0x00); // stop video stream
 
 	res = fnusb_stop_iso(&dev->usb_cam, &dev->video_isoc);
 	if (res < 0) {
@@ -1116,6 +1117,7 @@ int freenect_stop_video(freenect_device *dev)
 		return res;
 	}
 
+	dev->video.running = 0;
 	stream_freebufs(ctx, &dev->video);
 	return 0;
 }

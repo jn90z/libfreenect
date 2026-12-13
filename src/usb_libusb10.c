@@ -896,6 +896,7 @@ FN_INTERNAL int fnusb_stop_iso(fnusb_dev *dev, fnusb_isoc_stream *strm)
 
 	FN_FLOOD("fnusb_stop_iso() called\n");
 
+	if (!strm->xfers) return 0;
 	strm->dead = 1;
 
 	for (i=0; i<strm->num_xfers; i++)
@@ -903,9 +904,16 @@ FN_INTERNAL int fnusb_stop_iso(fnusb_dev *dev, fnusb_isoc_stream *strm)
 			libusb_cancel_transfer(strm->xfers[i]);
 	FN_FLOOD("fnusb_stop_iso() cancelled all transfers\n");
 
+	/* Never release transfer storage until every submitted transfer has
+	 * completed. On failure, keep the stream intact for a subsequent stop. */
+	int attempts = 0;
 	while (strm->dead_xfers < strm->num_xfers) {
-		FN_FLOOD("fnusb_stop_iso() dead = %d\tnum = %d\n", strm->dead_xfers, strm->num_xfers);
-		libusb_handle_events(ctx->usb.ctx);
+		struct timeval timeout = {0, 100000};
+		int res = libusb_handle_events_timeout(ctx->usb.ctx, &timeout);
+		if (res < 0 && res != LIBUSB_ERROR_INTERRUPTED)
+			return res;
+		if (++attempts >= 50 && strm->dead_xfers < strm->num_xfers)
+			return LIBUSB_ERROR_TIMEOUT;
 	}
 
 	for (i=0; i<strm->num_xfers; i++)

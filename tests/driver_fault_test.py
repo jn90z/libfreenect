@@ -17,6 +17,7 @@ pre=r'''
 #include <limits.h>
 #include <assert.h>
 #include <stddef.h>
+#include <sys/time.h>
 #define FN_INTERNAL
 #define FN_SPEW(...) ((void)0)
 #define FN_WARNING(...) ((void)0)
@@ -25,6 +26,8 @@ pre=r'''
 #define LIBUSB_ERROR_INVALID_PARAM -2
 #define LIBUSB_ERROR_NO_MEM -11
 #define LIBUSB_ERROR_IO -1
+#define LIBUSB_ERROR_INTERRUPTED -10
+#define LIBUSB_ERROR_TIMEOUT -7
 typedef struct { int ctx; } usb_ctx;
 typedef struct { usb_ctx usb; } freenect_context;
 typedef struct { int running; } stream;
@@ -42,6 +45,15 @@ static void libusb_free_transfer(struct libusb_transfer *p){assert(p);live--;fre
 #define libusb_fill_iso_transfer(...) ((void)0)
 #define libusb_set_iso_packet_lengths(...) ((void)0)
 static int libusb_submit_transfer(struct libusb_transfer *p){assert(p);return submit_fail?-1:0;}
+static fnusb_isoc_stream *pending;
+static int event_failure,event_stall,cancel_calls;
+static int libusb_cancel_transfer(struct libusb_transfer *p){assert(p);cancel_calls++;return 0;}
+static int libusb_handle_events_timeout(int ctx,struct timeval *tv){
+    (void)ctx;(void)tv;
+    if(event_failure)return LIBUSB_ERROR_IO;
+    if(!event_stall&&pending->dead_xfers<pending->num_xfers)pending->dead_xfers++;
+    return 0;
+}
 static int freenect_stop_depth(freenect_device *d){depth_stops++;d->depth.running=0;return 0;}
 static int freenect_stop_video(freenect_device *d){video_stops++;d->video.running=0;return 0;}
 static void freenect_destroy_registration(int *r){(void)r;destroys++;}
@@ -57,6 +69,13 @@ int main(void){
     allocation_fail=0;transfer_fail=1;assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==LIBUSB_ERROR_IO);assert(!s.buffer&&!s.xfers&&!live);
     transfer_fail=0;submit_fail=1;assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==LIBUSB_ERROR_IO);assert(!s.buffer&&!s.xfers&&!live);
     submit_fail=0;
+    assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==0);
+    pending=&s;event_failure=1;
+    assert(fnusb_stop_iso(&dev,&s)==LIBUSB_ERROR_IO);assert(s.buffer&&s.xfers&&live==2);
+    event_failure=0;event_stall=1;
+    assert(fnusb_stop_iso(&dev,&s)==LIBUSB_ERROR_TIMEOUT);assert(s.buffer&&s.xfers&&live==2);
+    event_stall=0;assert(fnusb_stop_iso(&dev,&s)==0);assert(!s.buffer&&!s.xfers&&!live);
+    assert(fnusb_stop_iso(&dev,&s)==0);
     packet_stream ps={0};ps.pkt_size=16;
     alloc_count=0;fail_at=1;assert(stream_init(&ctx,&ps,32,64)<0);assert(!ps.lib_buf&&!ps.proc_buf);
     alloc_count=0;fail_at=2;assert(stream_init(&ctx,&ps,32,64)<0);assert(!ps.lib_buf&&!ps.proc_buf&&!ps.raw_buf);
@@ -70,6 +89,6 @@ int main(void){
 with tempfile.TemporaryDirectory() as td:
     src=pathlib.Path(td)/"fault.c"
     exe=pathlib.Path(td)/"fault"
-    src.write_text(pre+extract("src/usb_libusb10.c","FN_INTERNAL int fnusb_start_iso(")+"\n"+extract("src/cameras.c","FN_INTERNAL int freenect_camera_teardown(")+"\n"+extract("src/cameras.c","static int stream_init(")+"\n"+extract("src/cameras.c","static void stream_freebufs(")+post)
+    src.write_text(pre+extract("src/usb_libusb10.c","FN_INTERNAL int fnusb_start_iso(")+"\n"+extract("src/usb_libusb10.c","FN_INTERNAL int fnusb_stop_iso(")+"\n"+extract("src/cameras.c","FN_INTERNAL int freenect_camera_teardown(")+"\n"+extract("src/cameras.c","static int stream_init(")+"\n"+extract("src/cameras.c","static void stream_freebufs(")+post)
     subprocess.run(["cc","-std=c99","-g","-fsanitize=address,undefined",str(src),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
