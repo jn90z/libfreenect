@@ -26,3 +26,6 @@ Q/Esc quit; P exports cloud.ply; S exports rgb.png and depth-mm.png; W/X tilt by
 
 ## Validation
 CI builds and a help smoke test do not validate USB hardware. Physical tests: enumerate, stream for 10 minutes, unplug/reconnect, verify depth against a known distance, open PLY in a point cloud viewer, test motor and LED separately. Further work: IR mode, synchronized capture, color registration, replay tests, interactive 3D rendering and packaging.
+
+## Extended preview
+I switches between RGB and medium-resolution 8-bit infrared (not simultaneous). R starts/stops a timestamped session folder with lossless 16-bit depth PNGs, video PNGs and frames.csv. Frames are paired with the most recent video frame, not hardware synchronized. PNG compression and disk writes run on the acquisition thread, so recording can reduce FPS. Live FPS counters show delivered frames. Test IR mode on the actual sensor; simultaneous depth and IR support can depend on model/configuration.
