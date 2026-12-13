@@ -39,3 +39,6 @@ Acquisition uses two lazy fixed-capacity pools of 16 image slots each. Slots are
 
 ## Performance baseline
 Run `studio-benchmark` from the build directory (Release subdirectory on multi-config builds). It reports milliseconds per operation for synthetic depth cloning, pooled copies, frame pairing and full binary PLY output. Linux CI uploads benchmark.csv. Results vary by hardware and storage; this is not a physical Kinect FPS benchmark. Recording sessions use generation tokens to prevent pending frames from leaking into a new session. Callback exceptions are captured and reported after USB event processing instead of unwinding through C callbacks.
+
+## Sanitizers and stress tests
+Linux CI includes a Debug ASan/UBSan build with leak detection. Run locally with `cmake -S studio -B build-sanitized -DCMAKE_BUILD_TYPE=Debug -DSTUDIO_SANITIZERS=ON`, build and run CTest. The concurrency stress test exercises pooled frame ownership across threads and repeated recording start/stop with concurrent submission. See [preliminary upstream audit](DRIVER_AUDIT.md) for driver-specific findings. Sanitizers do not prove race freedom; real USB paths and ThreadSanitizer coverage remain outstanding.
