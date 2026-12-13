@@ -12,6 +12,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libopencv-dev
       - run: cmake -S studio -B build-studio -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-studio --parallel 2
+      - run: ctest --test-dir build-studio --output-on-failure
       - run: ./build-studio/bin/kinect-studio --help
       - uses: actions/upload-artifact@v4
         with:
@@ -29,6 +30,7 @@ jobs:
         run: |
           cmake -S studio -B build-studio -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DLIBUSB_1_INCLUDE_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/include/libusb-1.0" "-DLIBUSB_1_LIBRARY=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/lib/libusb-1.0.lib"
       - run: cmake --build build-studio --config Release --parallel 2
+      - run: ctest --test-dir build-studio -C Release --output-on-failure
       - name: Stage and smoke test
         shell: pwsh
         run: |
