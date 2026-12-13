@@ -6,7 +6,7 @@ A separate C++17 desktop application for Kinect v1, using the original libfreene
 - Side-by-side RGB and millimeter depth display.
 - Device enumeration (--probe), device index selection and camera-only fallback.
 - Keyboard controls for tilt and LED.
-- Raw 16-bit depth PNG, RGB PNG and uncolored ASCII PLY export in meters.
+- Raw 16-bit depth PNG, RGB PNG and uncolored binary PLY export in meters.
 - Five-second depth-stream watchdog and device cleanup.
 
 ## Windows
@@ -28,7 +28,9 @@ Q/Esc quit; P exports cloud.ply; S exports rgb.png and depth-mm.png; W/X tilt by
 CI builds and a help smoke test do not validate USB hardware. Physical tests: enumerate, stream for 10 minutes, unplug/reconnect, verify depth against a known distance, open PLY in a point cloud viewer, test motor and LED separately. Further work: IR mode, synchronized capture, color registration, replay tests, interactive 3D rendering and packaging.
 
 ## Extended preview
-I switches between RGB and medium-resolution 8-bit infrared (not simultaneous). R starts/stops a timestamped session folder with lossless 16-bit depth PNGs, video PNGs and frames.csv. Frames are paired with the most recent video frame, not hardware synchronized. PNG compression and disk writes run on a background worker. A bounded queue of eight frame pairs drops new pairs when full; the live display reports queue drops. Stopping recording drains the queue. USB acquisition and hardware commands run on a dedicated thread; display uses immutable reference-counted snapshots. Recording receives frame pairs from the acquisition loop, not the GUI. Point cloud export still runs on the acquisition thread and may briefly interrupt streaming. The counter does not include frames skipped before queue submission or USB-level losses. Live FPS counters show delivered frames. Test IR mode on the actual sensor; simultaneous depth and IR support can depend on model/configuration.
+I switches between RGB and medium-resolution 8-bit infrared (not simultaneous). R starts/stops a timestamped session folder with lossless 16-bit depth PNGs, video PNGs and frames.csv. Frames are paired with the most recent video frame, not hardware synchronized. PNG compression and disk writes run on a background worker. A bounded queue of eight frame pairs drops new pairs when full; the live display reports queue drops. Stopping recording drains the queue. USB acquisition and hardware commands run on a dedicated thread; display uses immutable reference-counted snapshots. Recording receives frame pairs from the acquisition loop, not the GUI. Point cloud export runs in a single asynchronous worker using a copied calibration and immutable depth snapshot; concurrent export requests are rejected. The GUI redraws only when frames or display status change. The counter does not include frames skipped before queue submission or USB-level losses. Live FPS counters show delivered frames. Test IR mode on the actual sensor; simultaneous depth and IR support can depend on model/configuration.
 
 ## Automated tests
 Run `ctest --test-dir build-studio --output-on-failure` (add `-C Release` on Windows). The recorder test checks lossless depth roundtrip, buffer ownership, draining on stop, and rejection after stop.
+
+The cloud test checks little-endian binary PLY payload, invalid-depth filtering and coordinate scaling. Cloud exports contain XYZ only, not RGB or a mesh.

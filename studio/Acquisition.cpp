@@ -66,23 +66,11 @@ struct KinectDevice {
         check(freenect_start_depth(dev),"Depth restart failed"); depthRunning=true;
         check(freenect_start_video(dev),"Video restart failed"); videoRunning=true;
     }
-    void saveCloud(const std::string& path) {
-        if (depth.empty()) { std::cerr << "No depth frame yet\n"; return; }
-        std::vector<cv::Vec3d> points;
-        for (int y=0; y<depth.rows; ++y) for (int x=0; x<depth.cols; ++x) {
-            const int z = depth.at<uint16_t>(y,x);
-            if (z <= 0 || z >= 10000) continue;
-            double wx, wy;
-            freenect_camera_to_world(dev,x,y,z,&wx,&wy);
-            points.emplace_back(wx/1000.0,wy/1000.0,z/1000.0);
-        }
-        std::ofstream out(path);
-        if (!out) throw std::runtime_error("Cannot create PLY file");
-        out << "ply\nformat ascii 1.0\ncomment coordinates in meters\n"
-            << "element vertex " << points.size() << "\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
-        for (const auto& p: points) out << p[0] << ' ' << p[1] << ' ' << p[2] << '\n';
-        if (!out) throw std::runtime_error("PLY write failed");
-        std::cout << "Saved " << points.size() << " points to " << path << '\n';
+    CloudCalibration calibration() const {
+        double x0,y0,x1,y1;
+        freenect_camera_to_world(dev,0,0,1000,&x0,&y0);
+        freenect_camera_to_world(dev,1,1,1000,&x1,&y1);
+        return {x0/1000.0,y0/1000.0,(x1-x0)/1000.0,(y1-y0)/1000.0};
     }
 };
 
@@ -109,6 +97,7 @@ std::string Acquisition::error() const {std::lock_guard<std::mutex> lock(mutex_)
 void Acquisition::run(int index,bool motor){
     try {
         KinectDevice d; d.open(index,motor);
+        const auto calibration=d.calibration();
         auto lastFrame=std::chrono::steady_clock::now();
         uint64_t previous=0;
         while(!stopping_){
@@ -119,8 +108,6 @@ void Acquisition::run(int index,bool motor){
                     d.switchVideo();
                     lastFrame=std::chrono::steady_clock::now();
                     std::lock_guard<std::mutex> lock(mutex_);latest_={};latest_.infrared=d.infrared;
-                } else if(key=='p') {
-                    try {d.saveCloud("cloud.ply");} catch(const std::exception& e){std::cerr<<e.what()<<'\n';}
                 } else if(motor&&(key=='w'||key=='x')){
                     d.tilt=std::max(-30,std::min(30,d.tilt+(key=='w'?5:-5)));
                     if(freenect_set_tilt_degs(d.dev,d.tilt)<0) std::cerr<<"Tilt command failed\n";
@@ -136,7 +123,7 @@ void Acquisition::run(int index,bool motor){
             }
             if(std::chrono::steady_clock::now()-lastFrame>std::chrono::seconds(5)) throw std::runtime_error("No depth frames for five seconds");
             {std::lock_guard<std::mutex> lock(mutex_);
-             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared};}
+             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration};}
         }
     } catch(const std::exception& e){std::lock_guard<std::mutex> lock(mutex_);error_=e.what();}
     stopping_=true;

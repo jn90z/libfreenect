@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "Recorder.hpp"
+#include "PointCloud.hpp"
 #include <opencv2/opencv.hpp>
 #include <atomic>
 #include <chrono>
@@ -15,6 +16,7 @@ struct FrameSnapshot {
     uint64_t depthFrames=0, videoFrames=0;
     uint32_t depthTime=0, rgbTime=0;
     bool infrared=false;
+    CloudCalibration calibration;
 };
 
 class Acquisition {
