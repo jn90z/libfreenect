@@ -1,0 +1,68 @@
+# Run selected production function bodies with deterministic mocked libusb calls.
+import pathlib, subprocess, tempfile
+root=pathlib.Path(__file__).resolve().parents[1]
+def extract(path, marker):
+    s=(root/path).read_text()
+    start=s.index(marker)
+    brace=s.index("{",start)
+    depth=1
+    end=brace+1
+    while depth:
+        depth+=(s[end]=="{")-(s[end]=="}")
+        end+=1
+    return s[start:end]
+pre=r'''
+#include <stdlib.h>
+#include <stdint.h>
+#include <limits.h>
+#include <assert.h>
+#include <stddef.h>
+#define FN_INTERNAL
+#define FN_SPEW(...) ((void)0)
+#define FN_WARNING(...) ((void)0)
+#define FN_FLOOD(...) ((void)0)
+#define FN_ERROR(...) ((void)0)
+#define LIBUSB_ERROR_INVALID_PARAM -2
+#define LIBUSB_ERROR_NO_MEM -11
+#define LIBUSB_ERROR_IO -1
+typedef struct { int ctx; } usb_ctx;
+typedef struct { usb_ctx usb; } freenect_context;
+typedef struct { int running; } stream;
+typedef struct { freenect_context *parent; stream depth,video; int registration; } freenect_device;
+typedef struct { freenect_device *parent; void *dev; } fnusb_dev;
+typedef void (*fnusb_iso_cb)(void);
+struct libusb_transfer { int unused; };
+typedef struct { fnusb_dev *parent; fnusb_iso_cb cb; int num_xfers,pkts,len,dead,dead_xfers; uint8_t *buffer; struct libusb_transfer **xfers; } fnusb_isoc_stream;
+static int allocation_fail,transfer_fail,submit_fail,live,depth_stops,video_stops,destroys;
+static void *test_malloc(size_t n){return allocation_fail?NULL:malloc(n);}
+static void *test_calloc(size_t n,size_t s){return allocation_fail?NULL:calloc(n,s);}
+static struct libusb_transfer *libusb_alloc_transfer(int n){(void)n;if(transfer_fail)return NULL;live++;return calloc(1,sizeof(struct libusb_transfer));}
+static void libusb_free_transfer(struct libusb_transfer *p){assert(p);live--;free(p);}
+#define libusb_fill_iso_transfer(...) ((void)0)
+#define libusb_set_iso_packet_lengths(...) ((void)0)
+static int libusb_submit_transfer(struct libusb_transfer *p){assert(p);return submit_fail?-1:0;}
+static int freenect_stop_depth(freenect_device *d){depth_stops++;d->depth.running=0;return 0;}
+static int freenect_stop_video(freenect_device *d){video_stops++;d->video.running=0;return 0;}
+static void freenect_destroy_registration(int *r){(void)r;destroys++;}
+#define malloc test_malloc
+#define calloc test_calloc
+'''
+post=r'''
+int main(void){
+    freenect_context ctx={0};freenect_device d={0};d.parent=&ctx;
+    fnusb_dev dev={&d,0};fnusb_isoc_stream s={0};
+    assert(fnusb_start_iso(&dev,&s,0,0,0,2,4)==LIBUSB_ERROR_INVALID_PARAM);
+    allocation_fail=1;assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==LIBUSB_ERROR_NO_MEM);assert(!s.buffer&&!s.xfers);
+    allocation_fail=0;transfer_fail=1;assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==LIBUSB_ERROR_IO);assert(!s.buffer&&!s.xfers&&!live);
+    transfer_fail=0;submit_fail=1;assert(fnusb_start_iso(&dev,&s,0,0,2,2,4)==LIBUSB_ERROR_IO);assert(!s.buffer&&!s.xfers&&!live);
+    d.depth.running=d.video.running=1;assert(freenect_camera_teardown(&d)==0);
+    assert(depth_stops==1&&video_stops==1&&destroys==1);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as td:
+    src=pathlib.Path(td)/"fault.c"
+    exe=pathlib.Path(td)/"fault"
+    src.write_text(pre+extract("src/usb_libusb10.c","FN_INTERNAL int fnusb_start_iso(")+"\n"+extract("src/cameras.c","FN_INTERNAL int freenect_camera_teardown(")+post)
+    subprocess.run(["cc","-std=c99","-g","-fsanitize=address,undefined",str(src),"-o",str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)

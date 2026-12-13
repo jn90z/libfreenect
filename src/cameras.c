@@ -874,8 +874,11 @@ int freenect_start_depth(freenect_device *dev)
 	FN_INFO("[Stream 70] Negotiated packet size %d\n", packet_size);
 
 	int res = fnusb_start_iso(&dev->usb_cam, &dev->depth_isoc, depth_process, depth_endpoint, NUM_XFERS, PKTS_PER_XFER, packet_size);
-	if (res < 0)
+	if (res < 0) {
+		freenect_destroy_registration(&(dev->registration));
+		stream_freebufs(ctx, &dev->depth);
 		return res;
+	}
 
 	write_register(dev, 0x105, 0x00); // Disable auto-cycle of projector
 	write_register(dev, 0x06, 0x00); // reset depth stream
@@ -1024,8 +1027,10 @@ int freenect_start_video(freenect_device *dev)
 	FN_INFO("[Stream 80] Negotiated packet size %d\n", packet_size);
 
 	int res = fnusb_start_iso(&dev->usb_cam, &dev->video_isoc, video_process, video_endpoint, NUM_XFERS, PKTS_PER_XFER, packet_size);
-	if (res < 0)
+	if (res < 0) {
+		stream_freebufs(ctx, &dev->video);
 		return res;
+	}
 
 	write_register(dev, mode_reg, mode_value);
 	write_register(dev, res_reg, res_value);
@@ -1281,14 +1286,16 @@ FN_INTERNAL int freenect_camera_teardown(freenect_device *dev)
 		if (res < 0) {
 			FN_ERROR("freenect_camera_teardown(): Failed to stop depth camera\n");
 		}
-		return res;
+		if (res < 0)
+			return res;
 	}
 	if (dev->video.running) {
 		res = freenect_stop_video(dev);
 		if (res < 0) {
 			FN_ERROR("freenect_camera_teardown(): Failed to stop video camera\n");
 		}
-		return res;
+		if (res < 0)
+			return res;
 	}
 	freenect_destroy_registration(&(dev->registration));
 	return 0;

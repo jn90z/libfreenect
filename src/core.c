@@ -143,6 +143,7 @@ FREENECTAPI freenect_device_flags freenect_enabled_subdevices(freenect_context *
 FREENECTAPI int freenect_open_device(freenect_context *ctx, freenect_device **dev, int index)
 {
 	int res;
+	*dev = NULL;
 	freenect_device *pdev = (freenect_device*)malloc(sizeof(freenect_device));
 	if (!pdev)
 		return -1;
@@ -170,8 +171,11 @@ FREENECTAPI int freenect_open_device(freenect_context *ctx, freenect_device **de
 
 	// Do device-specific initialization
 	if (pdev->usb_cam.dev) {
-		if (freenect_camera_init(pdev) < 0) {
-			return -1;
+		res = freenect_camera_init(pdev);
+		if (res < 0) {
+			freenect_close_device(pdev);
+			*dev = NULL;
+			return res;
 		}
 	}
 
