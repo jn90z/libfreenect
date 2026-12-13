@@ -1,0 +1,45 @@
+name: Kinect Studio build
+on:
+  push:
+    branches: [feature/kinect-studio, master]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libopencv-dev
+      - run: cmake -S studio -B build-studio -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-studio --parallel 2
+      - run: ./build-studio/bin/kinect-studio --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinect-studio-linux
+          path: build-studio/bin/kinect-studio
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        shell: pwsh
+        run: vcpkg install libusb:x64-windows opencv4:x64-windows
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S studio -B build-studio -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DLIBUSB_1_INCLUDE_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/include/libusb-1.0" "-DLIBUSB_1_LIBRARY=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/lib/libusb-1.0.lib"
+      - run: cmake --build build-studio --config Release --parallel 2
+      - name: Stage and smoke test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Get-ChildItem build-studio -Recurse -Filter kinect-studio.exe | Select-Object -First 1 | Copy-Item -Destination dist
+          Get-ChildItem build-studio -Recurse -Filter freenect.dll | Select-Object -First 1 | Copy-Item -Destination dist
+          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/*.dll" dist
+          Copy-Item APACHE20,GPL2,CONTRIB,studio/README.md dist
+          & ./dist/kinect-studio.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinect-studio-windows-x64
+          path: dist/

@@ -1,0 +1,28 @@
+# Kinect Studio (development preview)
+
+A separate C++17 desktop application for Kinect v1, using the original libfreenect driver and OpenCV. No driver source changes. Not for Kinect v2.
+
+## Features
+- Side-by-side RGB and millimeter depth display.
+- Device enumeration (--probe), device index selection and camera-only fallback.
+- Keyboard controls for tilt and LED.
+- Raw 16-bit depth PNG, RGB PNG and uncolored ASCII PLY export in meters.
+- Five-second depth-stream watchdog and device cleanup.
+
+## Windows
+Use the Windows x64 artifact from the Kinect Studio build workflow once it passes. Connect a powered Kinect v1 with its USB adapter. Install libusbK using Zadig for the appropriate Kinect interfaces as described in the upstream README. Do not replace unrelated USB drivers. Some models need separately obtained firmware for motor control; try --camera-only if necessary. Firmware is not bundled.
+
+## Build
+Linux: install libusb-1.0-0-dev and libopencv-dev, then:
+```
+cmake -S studio -B build-studio -DCMAKE_BUILD_TYPE=Release
+cmake --build build-studio --parallel
+./build-studio/bin/kinect-studio --help
+```
+Windows: see the GitHub Actions workflow for the vcpkg and CMake commands.
+
+## Controls
+Q/Esc quit; P exports cloud.ply; S exports rgb.png and depth-mm.png; W/X tilt by 5 degrees; 1/2/3 LED green/red/yellow. Exports overwrite prior files in the working directory. The snapshots are not guaranteed synchronized. PLY points are uncolored and in camera coordinates, not a mesh.
+
+## Validation
+CI builds and a help smoke test do not validate USB hardware. Physical tests: enumerate, stream for 10 minutes, unplug/reconnect, verify depth against a known distance, open PLY in a point cloud viewer, test motor and LED separately. Further work: IR mode, synchronized capture, color registration, replay tests, interactive 3D rendering and packaging.
