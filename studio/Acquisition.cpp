@@ -3,6 +3,7 @@
 #include <libfreenect.h>
 #include <libfreenect_registration.h>
 #include <algorithm>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -20,10 +21,13 @@ struct KinectDevice {
     FramePairer pairer;
     Recorder* recorder=nullptr;
     uint32_t maxSkew=0;
-    uint64_t poolDrops=0;
+    uint64_t poolDrops=0, pairingSession=0;
+    std::exception_ptr callbackError;
     void pair(bool isDepth,const std::shared_ptr<const cv::Mat>& image,uint32_t ts){
-        if(!recorder->active()){pairer.clear();return;}
-        pairer.push(isDepth,{image,ts},maxSkew,[this](const TimedFrame& d,const TimedFrame& v){recorder->capture(*d.image,*v.image,d.timestamp,v.timestamp,infrared);});
+        const auto session=recorder->session();
+        if(session!=pairingSession){pairer.clear();pairingSession=session;}
+        if(!session)return;
+        pairer.push(isDepth,{image,ts},maxSkew,[this,session](const TimedFrame& d,const TimedFrame& v){recorder->capture(*d.image,*v.image,d.timestamp,v.timestamp,infrared,session);});
     }
     uint32_t depthTime = 0, rgbTime = 0;
     int tilt = 0;
@@ -40,18 +44,24 @@ struct KinectDevice {
     }
     static void depthCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
+        if(s->callbackError)return;
+        try {
         auto slot=s->depthPool.acquire(480,640,CV_16UC1);
         if(!slot){++s->poolDrops;return;}
         cv::Mat(480,640,CV_16UC1,data).copyTo(*slot);s->depth=slot;
         s->depthTime=ts;++s->depthFrames;s->pair(true,s->depth,ts);
+        }catch(...){s->callbackError=std::current_exception();}
     }
     static void videoCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
+        if(s->callbackError)return;
+        try {
         auto slot=s->videoPool.acquire(s->infrared?488:480,640,s->infrared?CV_8UC1:CV_8UC3);
         if(!slot){++s->poolDrops;return;}
         if(s->infrared){cv::Mat(488,640,CV_8UC1,data).copyTo(*slot);s->ir=slot;}
         else {cv::cvtColor(cv::Mat(480,640,CV_8UC3,data),*slot,cv::COLOR_RGB2BGR);s->rgb=slot;}
         s->rgbTime=ts;++s->videoFrames;s->pair(false,slot,ts);
+        }catch(...){s->callbackError=std::current_exception();}
     }
     void open(int index, bool motor) {
         check(freenect_init(&ctx, nullptr), "USB initialization failed");
@@ -129,6 +139,7 @@ void Acquisition::run(int index,bool motor,uint32_t maxSkew){
             }
             timeval timeout{};timeout.tv_usec=10000;
             KinectDevice::check(freenect_process_events_timeout(d.ctx,&timeout),"USB event processing failed");
+            if(d.callbackError)std::rethrow_exception(d.callbackError);
             if(d.depthFrames!=previous){
                 previous=d.depthFrames;lastFrame=std::chrono::steady_clock::now();
             }

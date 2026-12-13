@@ -36,3 +36,6 @@ Run `ctest --test-dir build-studio --output-on-failure` (add `-C Release` on Win
 The cloud test checks little-endian binary PLY payload, invalid-depth filtering and coordinate scaling. Cloud exports contain XYZ only, not RGB or a mesh.
 
 Acquisition uses two lazy fixed-capacity pools of 16 image slots each. Slots are reused only after all shared leases are released; exhausted pools drop frames rather than overwrite live data. Recorder still clones accepted pairs, and PLY export takes a private copy. Pair and pool counters are cumulative for the acquisition session; queue drops are per recording. The pairing test checks wraparound, one-to-one matching, capacity and lease ownership. Pending pairs are cleared outside recording and at video mode changes.
+
+## Performance baseline
+Run `studio-benchmark` from the build directory (Release subdirectory on multi-config builds). It reports milliseconds per operation for synthetic depth cloning, pooled copies, frame pairing and full binary PLY output. Linux CI uploads benchmark.csv. Results vary by hardware and storage; this is not a physical Kinect FPS benchmark. Recording sessions use generation tokens to prevent pending frames from leaking into a new session. Callback exceptions are captured and reported after USB event processing instead of unwinding through C callbacks.

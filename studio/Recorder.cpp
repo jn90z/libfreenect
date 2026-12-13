@@ -8,6 +8,7 @@
 
 Recorder::~Recorder(){ stop(); }
 bool Recorder::active() const { std::lock_guard<std::mutex> lock(mutex_); return accepting_; }
+uint64_t Recorder::session() const { std::lock_guard<std::mutex> lock(mutex_); return accepting_?generation_:0; }
 uint64_t Recorder::dropped() const { std::lock_guard<std::mutex> lock(mutex_); return dropped_; }
 uint64_t Recorder::written() const { std::lock_guard<std::mutex> lock(mutex_); return written_; }
 std::string Recorder::error() const { std::lock_guard<std::mutex> lock(mutex_); return error_; }
@@ -21,7 +22,7 @@ void Recorder::start(const std::filesystem::path& dir){
     dir_=dir; manifest_.clear(); manifest_.open(dir_/"frames.csv");
     if(!manifest_) throw std::runtime_error("Cannot create recording manifest");
     manifest_<<"sequence,depth_timestamp,video_timestamp,mode,depth_file,video_file\n";
-    { std::lock_guard<std::mutex> lock(mutex_); accepting_=true; stopping_=false; dropped_=written_=0; error_.clear(); }
+    { std::lock_guard<std::mutex> lock(mutex_); ++generation_; accepting_=true; stopping_=false; dropped_=written_=0; error_.clear(); }
     try { worker_=std::thread(&Recorder::run,this); }
     catch(...) { std::lock_guard<std::mutex> lock(mutex_); accepting_=false; stopping_=true; manifest_.close(); throw; }
 }
@@ -31,10 +32,10 @@ void Recorder::stop(){
     if(worker_.joinable()) worker_.join();
     if(manifest_.is_open()) manifest_.close();
 }
-bool Recorder::capture(const cv::Mat& depth,const cv::Mat& video,uint32_t dt,uint32_t vt,bool ir){
+bool Recorder::capture(const cv::Mat& depth,const cv::Mat& video,uint32_t dt,uint32_t vt,bool ir,uint64_t expectedSession){
     if(depth.empty()||video.empty()) return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    if(!accepting_) return false;
+    if(!accepting_||(expectedSession&&expectedSession!=generation_)) return false;
     if(queue_.size()>=capacity_){ ++dropped_; return false; }
     queue_.push_back({depth.clone(),video.clone(),dt,vt,ir});
     ready_.notify_one(); return true;
