@@ -15,8 +15,16 @@ struct KinectDevice {
     bool depthRunning = false, videoRunning = false;
     bool infrared = false;
     uint64_t depthFrames=0, videoFrames=0;
-    cv::Mat ir;
-    cv::Mat depth, rgb;
+    std::shared_ptr<const cv::Mat> ir,depth,rgb;
+    FramePool depthPool,videoPool;
+    FramePairer pairer;
+    Recorder* recorder=nullptr;
+    uint32_t maxSkew=0;
+    uint64_t poolDrops=0;
+    void pair(bool isDepth,const std::shared_ptr<const cv::Mat>& image,uint32_t ts){
+        if(!recorder->active()){pairer.clear();return;}
+        pairer.push(isDepth,{image,ts},maxSkew,[this](const TimedFrame& d,const TimedFrame& v){recorder->capture(*d.image,*v.image,d.timestamp,v.timestamp,infrared);});
+    }
     uint32_t depthTime = 0, rgbTime = 0;
     int tilt = 0;
     ~KinectDevice() {
@@ -32,14 +40,18 @@ struct KinectDevice {
     }
     static void depthCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
-        s->depth = cv::Mat(480, 640, CV_16UC1, data).clone();
-        s->depthTime = ts; ++s->depthFrames;
+        auto slot=s->depthPool.acquire(480,640,CV_16UC1);
+        if(!slot){++s->poolDrops;return;}
+        cv::Mat(480,640,CV_16UC1,data).copyTo(*slot);s->depth=slot;
+        s->depthTime=ts;++s->depthFrames;s->pair(true,s->depth,ts);
     }
     static void videoCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
-        if(s->infrared) s->ir = cv::Mat(488,640,CV_8UC1,data).clone();
-        else { cv::Mat fresh; cv::cvtColor(cv::Mat(480, 640, CV_8UC3, data), fresh, cv::COLOR_RGB2BGR); s->rgb=std::move(fresh); }
-        s->rgbTime = ts; ++s->videoFrames;
+        auto slot=s->videoPool.acquire(s->infrared?488:480,640,s->infrared?CV_8UC1:CV_8UC3);
+        if(!slot){++s->poolDrops;return;}
+        if(s->infrared){cv::Mat(488,640,CV_8UC1,data).copyTo(*slot);s->ir=slot;}
+        else {cv::cvtColor(cv::Mat(480,640,CV_8UC3,data),*slot,cv::COLOR_RGB2BGR);s->rgb=slot;}
+        s->rgbTime=ts;++s->videoFrames;s->pair(false,slot,ts);
     }
     void open(int index, bool motor) {
         check(freenect_init(&ctx, nullptr), "USB initialization failed");
@@ -61,7 +73,7 @@ struct KinectDevice {
         // IR and RGB share a stream; stop both streams before changing modes.
         check(freenect_stop_video(dev),"Video stop failed"); videoRunning=false;
         check(freenect_stop_depth(dev),"Depth stop failed"); depthRunning=false;
-        infrared=!infrared; rgb.release(); ir.release(); depth.release();
+        infrared=!infrared; rgb.reset(); ir.reset(); depth.reset();pairer.clear();
         check(freenect_set_video_mode(dev,freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM,infrared?FREENECT_VIDEO_IR_8BIT:FREENECT_VIDEO_RGB)),"Video mode change failed");
         check(freenect_start_depth(dev),"Depth restart failed"); depthRunning=true;
         check(freenect_start_video(dev),"Video restart failed"); videoRunning=true;
@@ -80,11 +92,11 @@ int Acquisition::probe(){
     KinectDevice::check(freenect_init(&d.ctx,nullptr),"USB initialization failed");
     return freenect_num_devices(d.ctx);
 }
-void Acquisition::start(int index,bool motor){
+void Acquisition::start(int index,bool motor,uint32_t maxSkew){
     if(worker_.joinable()) throw std::logic_error("Acquisition already started");
     stopping_=false;
     {std::lock_guard<std::mutex> lock(mutex_); error_.clear(); latest_={}; commands_.clear();}
-    worker_=std::thread(&Acquisition::run,this,index,motor);
+    worker_=std::thread(&Acquisition::run,this,index,motor,maxSkew);
 }
 void Acquisition::stop(){stopping_=true;if(worker_.joinable()) worker_.join();}
 bool Acquisition::command(char key){
@@ -94,9 +106,9 @@ bool Acquisition::command(char key){
 }
 FrameSnapshot Acquisition::snapshot() const {std::lock_guard<std::mutex> lock(mutex_);return latest_;}
 std::string Acquisition::error() const {std::lock_guard<std::mutex> lock(mutex_);return error_;}
-void Acquisition::run(int index,bool motor){
+void Acquisition::run(int index,bool motor,uint32_t maxSkew){
     try {
-        KinectDevice d; d.open(index,motor);
+        KinectDevice d;d.recorder=&recorder_;d.maxSkew=maxSkew;d.open(index,motor);
         const auto calibration=d.calibration();
         auto lastFrame=std::chrono::steady_clock::now();
         uint64_t previous=0;
@@ -119,11 +131,10 @@ void Acquisition::run(int index,bool motor){
             KinectDevice::check(freenect_process_events_timeout(d.ctx,&timeout),"USB event processing failed");
             if(d.depthFrames!=previous){
                 previous=d.depthFrames;lastFrame=std::chrono::steady_clock::now();
-                recorder_.capture(d.depth,d.infrared?d.ir:d.rgb,d.depthTime,d.rgbTime,d.infrared);
             }
             if(std::chrono::steady_clock::now()-lastFrame>std::chrono::seconds(5)) throw std::runtime_error("No depth frames for five seconds");
             {std::lock_guard<std::mutex> lock(mutex_);
-             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration};}
+             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration,d.poolDrops,d.pairer.discarded()};}
         }
     } catch(const std::exception& e){std::lock_guard<std::mutex> lock(mutex_);error_=e.what();}
     stopping_=true;

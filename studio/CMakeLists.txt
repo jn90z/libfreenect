@@ -29,3 +29,8 @@ add_test(NAME recorder-roundtrip COMMAND recorder-test)
 add_executable(cloud-test tests/cloud_test.cpp)
 target_link_libraries(cloud-test PRIVATE studio-cloud)
 add_test(NAME cloud-binary-format COMMAND cloud-test)
+
+add_executable(frame-pipeline-test tests/frame_pipeline_test.cpp)
+target_include_directories(frame-pipeline-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(frame-pipeline-test PRIVATE ${OpenCV_LIBS})
+add_test(NAME frame-pipeline COMMAND frame-pipeline-test)

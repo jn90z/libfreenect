@@ -2,6 +2,7 @@
 #pragma once
 #include "Recorder.hpp"
 #include "PointCloud.hpp"
+#include "FramePipeline.hpp"
 #include <opencv2/opencv.hpp>
 #include <atomic>
 #include <chrono>
@@ -12,11 +13,12 @@
 #include <cstdint>
 
 struct FrameSnapshot {
-    cv::Mat depth, rgb, ir;
+    std::shared_ptr<const cv::Mat> depth, rgb, ir;
     uint64_t depthFrames=0, videoFrames=0;
     uint32_t depthTime=0, rgbTime=0;
     bool infrared=false;
     CloudCalibration calibration;
+    uint64_t poolDrops=0,pairDrops=0;
 };
 
 class Acquisition {
@@ -27,11 +29,11 @@ class Acquisition {
     FrameSnapshot latest_;
     std::deque<char> commands_;
     std::string error_;
-    void run(int index,bool motor);
+    void run(int index,bool motor,uint32_t maxSkew);
 public:
     explicit Acquisition(Recorder& recorder):recorder_(recorder){}
     ~Acquisition(){stop();}
-    void start(int index,bool motor);
+    void start(int index,bool motor,uint32_t maxSkew);
     void stop();
     bool command(char key);
     FrameSnapshot snapshot() const;
