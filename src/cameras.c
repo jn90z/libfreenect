@@ -1325,23 +1325,22 @@ FN_INTERNAL int freenect_camera_init(freenect_device *dev)
 FN_INTERNAL int freenect_camera_teardown(freenect_device *dev)
 {
 	freenect_context *ctx = dev->parent;
-	int res = 0;
+	int first_error = 0;
 	if (dev->depth.running) {
-		res = freenect_stop_depth(dev);
+		int res = freenect_stop_depth(dev);
 		if (res < 0) {
 			FN_ERROR("freenect_camera_teardown(): Failed to stop depth camera\n");
+			first_error = res;
 		}
-		if (res < 0)
-			return res;
 	}
 	if (dev->video.running) {
-		res = freenect_stop_video(dev);
+		int res = freenect_stop_video(dev);
 		if (res < 0) {
 			FN_ERROR("freenect_camera_teardown(): Failed to stop video camera\n");
+			if (!first_error) first_error = res;
 		}
-		if (res < 0)
-			return res;
 	}
+	if (first_error) return first_error;
 	freenect_destroy_registration(&(dev->registration));
 	return 0;
 }

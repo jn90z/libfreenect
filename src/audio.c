@@ -236,14 +236,15 @@ int freenect_stop_audio(freenect_device* dev) {
 	res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
 	if (res < 0) {
 		FN_ERROR("audio: failed to stop isochronous IN stream: %d\n", res);
-		return res;
+		ret = res;
 	}
 	res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_out_isoc);
 	if (res < 0) {
 		FN_ERROR("audio: failed to stop isochronous OUT stream: %d\n", res);
-		return res;
+		if (!ret) ret = res;
 	}
 
+	if (ret < 0) return ret;
 	dev->audio.running = 0;
 	// Free buffers
 	if (dev->audio.audio_out_ring)

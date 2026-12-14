@@ -87,14 +87,23 @@ FREENECTAPI int freenect_process_events_timeout(freenect_context *ctx, struct ti
 	while(dev) {
 		if (dev->usb_cam.device_dead) {
 			FN_ERROR("USB camera marked dead, stopping streams\n");
-			res = -1;
-			freenect_stop_video(dev);
-			freenect_stop_depth(dev);
+			if (res >= 0) res = LIBUSB_ERROR_NO_DEVICE;
+			if (dev->video.running) {
+				int stop_res = freenect_stop_video(dev);
+				if (stop_res < 0) FN_ERROR("Video stop after disconnect failed: %d\n", stop_res);
+			}
+			if (dev->depth.running) {
+				int stop_res = freenect_stop_depth(dev);
+				if (stop_res < 0) FN_ERROR("Depth stop after disconnect failed: %d\n", stop_res);
+			}
 		}
 		if (dev->usb_audio.device_dead) {
 			FN_ERROR("USB audio marked dead, stopping streams\n");
-			res = -1; // Or something else to tell the user that the device just vanished.
-			freenect_stop_audio(dev);
+			if (res >= 0) res = LIBUSB_ERROR_NO_DEVICE;
+			if (dev->audio.running) {
+				int stop_res = freenect_stop_audio(dev);
+				if (stop_res < 0) FN_ERROR("Audio stop after disconnect failed: %d\n", stop_res);
+			}
 		}
 		dev = dev->next;
 	}

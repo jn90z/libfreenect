@@ -37,6 +37,7 @@ typedef struct { freenect_device *parent; void *dev; } fnusb_dev;
 typedef void (*fnusb_iso_cb)(void);
 struct libusb_transfer { int unused; };
 typedef struct { fnusb_dev *parent; fnusb_iso_cb cb; int num_xfers,pkts,len,dead,dead_xfers; uint8_t *buffer; struct libusb_transfer **xfers; } fnusb_isoc_stream;
+static int depth_stop_error,video_stop_error;
 static int allocation_fail,alloc_count,fail_at,transfer_fail,submit_fail,live,depth_stops,video_stops,destroys;
 static void *test_malloc(size_t n){return (allocation_fail||(++alloc_count==fail_at))?NULL:malloc(n);}
 static void *test_calloc(size_t n,size_t s){return allocation_fail?NULL:calloc(n,s);}
@@ -54,8 +55,8 @@ static int libusb_handle_events_timeout(int ctx,struct timeval *tv){
     if(!event_stall&&pending->dead_xfers<pending->num_xfers)pending->dead_xfers++;
     return 0;
 }
-static int freenect_stop_depth(freenect_device *d){depth_stops++;d->depth.running=0;return 0;}
-static int freenect_stop_video(freenect_device *d){video_stops++;d->video.running=0;return 0;}
+static int freenect_stop_depth(freenect_device *d){depth_stops++;if(depth_stop_error)return depth_stop_error;d->depth.running=0;return 0;}
+static int freenect_stop_video(freenect_device *d){video_stops++;if(video_stop_error)return video_stop_error;d->video.running=0;return 0;}
 static void freenect_destroy_registration(int *r){(void)r;destroys++;}
 #define malloc test_malloc
 #define calloc test_calloc
@@ -83,6 +84,9 @@ int main(void){
     uint8_t external[64];ps.usr_buf=external;assert(stream_init(&ctx,&ps,0,64)==0);stream_freebufs(&ctx,&ps);assert(ps.usr_buf==external);
     d.depth.running=d.video.running=1;assert(freenect_camera_teardown(&d)==0);
     assert(depth_stops==1&&video_stops==1&&destroys==1);
+    d.depth.running=d.video.running=1;depth_stop_error=-7;
+    assert(freenect_camera_teardown(&d)==-7);assert(d.depth.running&&!d.video.running&&destroys==1);
+    depth_stop_error=0;assert(freenect_camera_teardown(&d)==0);assert(!d.depth.running&&destroys==2);
     return 0;
 }
 '''

@@ -755,7 +755,9 @@ static void LIBUSB_CALL iso_callback(struct libusb_transfer *xfer)
 		{
 			uint8_t *buf = (uint8_t*)xfer->buffer;
 			for (i=0; i<strm->pkts; i++) {
-				strm->cb(strm->parent->parent, buf, xfer->iso_packet_desc[i].actual_length);
+				if (xfer->iso_packet_desc[i].status == LIBUSB_TRANSFER_COMPLETED &&
+				    xfer->iso_packet_desc[i].actual_length <= (unsigned int)strm->len)
+					strm->cb(strm->parent->parent, buf, xfer->iso_packet_desc[i].actual_length);
 				buf += strm->len;
 			}
 			int res;
@@ -763,7 +765,7 @@ static void LIBUSB_CALL iso_callback(struct libusb_transfer *xfer)
 			if (res != 0) {
 				FN_ERROR("iso_callback(): failed to resubmit transfer after successful completion: %s\n", libusb_error_name(res));
 				strm->dead_xfers++;
-				if (res == LIBUSB_ERROR_NO_DEVICE) {
+				if (res == LIBUSB_ERROR_NO_DEVICE || strm->dead_xfers == strm->num_xfers) {
 					strm->parent->device_dead = 1;
 				}
 			}
@@ -811,7 +813,7 @@ static void LIBUSB_CALL iso_callback(struct libusb_transfer *xfer)
 			if (res != 0) {
 				FN_ERROR("Isochronous transfer resubmission failed after unknown error: %s\n", libusb_error_name(res));
 				strm->dead_xfers++;
-				if (res == LIBUSB_ERROR_NO_DEVICE) {
+				if (res == LIBUSB_ERROR_NO_DEVICE || strm->dead_xfers == strm->num_xfers) {
 					strm->parent->device_dead = 1;
 				}
 			}
