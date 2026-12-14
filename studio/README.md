@@ -42,3 +42,6 @@ Run `studio-benchmark` from the build directory (Release subdirectory on multi-c
 
 ## Sanitizers and stress tests
 Linux CI includes a Debug ASan/UBSan build with leak detection. Run locally with `cmake -S studio -B build-sanitized -DCMAKE_BUILD_TYPE=Debug -DSTUDIO_SANITIZERS=ON`, build and run CTest. The concurrency stress test exercises pooled frame ownership across threads and repeated recording start/stop with concurrent submission. See [preliminary upstream audit](DRIVER_AUDIT.md) for driver-specific findings. Sanitizers do not prove race freedom; real USB paths and ThreadSanitizer coverage remain outstanding.
+
+## Qt 6 desktop preview
+Build with `-DSTUDIO_QT=ON` and Qt 6.2+ Widgets development packages installed (Ubuntu: `qt6-base-dev`). Launch `bin/kinect-studio-qt` or `bin/kinect-studio-qt --demo` for synthetic frames. The GUI includes device selection, camera-only mode, live RGB/IR and depth views, depth scale, clicked-pixel distance, recording, snapshots, binary PLY export, tilt/LED and FPS/drop diagnostics. The original OpenCV viewer remains available. Linux CI runs an offscreen synthetic GUI smoke test. Qt Windows packaging and interactive 3D viewport remain outstanding. Device disconnect and recording drain currently block the GUI until cleanup completes; physical device validation is required.

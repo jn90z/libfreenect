@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "Acquisition.hpp"
+#include <QApplication>
+#include <QMainWindow>
+#include <QLabel>
+#include <QPushButton>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QSpinBox>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QTimer>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QStatusBar>
+#include <QCloseEvent>
+#include <QImage>
+#include <QPixmap>
+#include <QElapsedTimer>
+#include <QMouseEvent>
+#include <QToolTip>
+#include <QResizeEvent>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <algorithm>
+
+namespace {
+std::filesystem::path nativePath(const QString& p){
+#ifdef _WIN32
+    return std::filesystem::path(p.toStdWString());
+#else
+    return std::filesystem::path(p.toStdString());
+#endif
+}
+class ImagePane : public QLabel {
+    QImage image_;
+    std::shared_ptr<const cv::Mat> depth_;
+public:
+    explicit ImagePane(const QString& text):QLabel(text){
+        setAlignment(Qt::AlignCenter);setMinimumSize(280,210);
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+        setStyleSheet("background:#111820;color:#aab9c9;border:1px solid #344352;");
+    }
+    void showImage(const cv::Mat& m,std::shared_ptr<const cv::Mat> depth={}){
+        depth_=std::move(depth);
+        if(m.empty()){clearImage();return;}
+        QImage::Format format=m.channels()==1?QImage::Format_Grayscale8:QImage::Format_BGR888;
+        image_=QImage(m.data,m.cols,m.rows,static_cast<qsizetype>(m.step),format).copy();
+        refresh();
+    }
+    void clearImage(){image_=QImage();depth_.reset();clear();setText("No signal");}
+    void refresh(){if(!image_.isNull())setPixmap(QPixmap::fromImage(image_).scaled(size(),Qt::KeepAspectRatio,Qt::FastTransformation));}
+    void resizeEvent(QResizeEvent* e)override{QLabel::resizeEvent(e);refresh();}
+    void mousePressEvent(QMouseEvent* e)override{
+        if(depth_&&!image_.isNull()){
+            const QSize sz=image_.size().scaled(size(),Qt::KeepAspectRatio);
+            if(sz.width()>0&&sz.height()>0){
+                const QPointF p=e->position()-QPointF((width()-sz.width())/2.0,(height()-sz.height())/2.0);
+                if(p.x()>=0&&p.y()>=0&&p.x()<sz.width()&&p.y()<sz.height()){
+                    int x=int(p.x()*depth_->cols/sz.width()),y=int(p.y()*depth_->rows/sz.height());
+                    auto z=depth_->at<uint16_t>(y,x);
+                    setToolTip(z?QString("Depth at (%1, %2): %3 mm").arg(x).arg(y).arg(z):QString("Invalid depth"));
+                    QToolTip::showText(e->globalPosition().toPoint(),toolTip(),this);
+                }
+            }
+        }
+        QLabel::mousePressEvent(e);
+    }
+};
+class StudioWindow : public QMainWindow {
+    Recorder recorder_;
+    Acquisition acquisition_{recorder_};
+    CloudExporter exporter_;
+    QTimer timer_;
+    QElapsedTimer fpsClock_;
+    ImagePane *video_=nullptr,*depth_=nullptr;
+    QLabel *videoTitle_=nullptr,*metrics_=nullptr;
+    QPushButton *connect_=nullptr,*record_=nullptr,*mode_=nullptr,*snapshot_=nullptr,*cloud_=nullptr;
+    QComboBox *devices_=nullptr;
+    QCheckBox *cameraOnly_=nullptr;
+    QSpinBox *range_=nullptr;
+    QGroupBox *motor_=nullptr;
+    bool running_=false,haveFrame_=false,synthetic_=false;
+    uint64_t lastD_=0,lastV_=0,rateD_=0,rateV_=0;
+    double dfps_=0,vfps_=0;
+    FrameSnapshot frame_;
+    cv::Mat gray_,colored_;
+    void status(const QString& s){statusBar()->showMessage(s);}
+    void controls(){
+        connect_->setText(running_?"Disconnect":"Connect");
+        devices_->setEnabled(!running_);cameraOnly_->setEnabled(!running_);
+        mode_->setEnabled(running_&&haveFrame_&&!synthetic_);
+        record_->setEnabled(running_&&haveFrame_);
+        snapshot_->setEnabled(haveFrame_);
+        cloud_->setEnabled(haveFrame_&&!exporter_.busy());
+        motor_->setEnabled(running_&&haveFrame_&&!cameraOnly_->isChecked()&&!synthetic_);
+        record_->setText(recorder_.active()?"Stop recording":"Start recording");
+    }
+    void scan(){
+        devices_->clear();
+        try{
+            int n=Acquisition::probe();
+            for(int i=0;i<n;++i)devices_->addItem(QString("Kinect %1").arg(i),i);
+            status(n>0?QString("%1 Kinect device(s) detected").arg(n):QString("No Kinect detected; connect sensor power and USB"));
+        }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+    }
+    void disconnectDevice(){
+        if(running_&&!synthetic_)acquisition_.stop();
+        recorder_.stop();running_=false;haveFrame_=false;frame_={};
+        video_->clearImage();depth_->clearImage();
+        controls();
+        auto error=acquisition_.error();status(error.empty()?"Disconnected":QString::fromStdString(error));
+    }
+    void connectDevice(){
+        if(running_){disconnectDevice();return;}
+        if(devices_->currentIndex()<0){status("Select a detected Kinect first");return;}
+        try{
+            acquisition_.start(devices_->currentData().toInt(),!cameraOnly_->isChecked(),1000000);
+            running_=true;haveFrame_=false;lastD_=lastV_=rateD_=rateV_=0;fpsClock_.restart();controls();status("Connecting...");
+        }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+    }
+    void command(char key){if(!acquisition_.command(key))status("Device command unavailable");}
+    void renderDepth(){
+        if(!frame_.depth)return;
+        frame_.depth->convertTo(gray_,CV_8U,255.0/range_->value());
+        cv::applyColorMap(gray_,colored_,cv::COLORMAP_TURBO);
+        colored_.setTo(cv::Scalar(0,0,0),*frame_.depth==0);
+        depth_->showImage(colored_,frame_.depth);
+    }
+    void tick(){
+        auto msg=exporter_.poll();if(!msg.empty())status(QString::fromStdString(msg));
+        if(!running_){controls();return;}
+        if(synthetic_){
+            if(!frame_.depth){
+                auto d=std::make_shared<cv::Mat>(480,640,CV_16UC1);
+                auto v=std::make_shared<cv::Mat>(480,640,CV_8UC3);
+                for(int y=0;y<480;++y)for(int x=0;x<640;++x){
+                    d->at<uint16_t>(y,x)=uint16_t(500+x*5);
+                    v->at<cv::Vec3b>(y,x)=cv::Vec3b(x%256,y%256,120);
+                }
+                frame_.depth=d;frame_.rgb=v;frame_.calibration={-.5,-.4,.002,.002};
+            }
+            ++frame_.depthFrames;++frame_.videoFrames;
+            if(recorder_.active())recorder_.capture(*frame_.depth,*frame_.rgb,uint32_t(frame_.depthFrames),uint32_t(frame_.videoFrames),false);
+        }else{
+            auto error=acquisition_.error();if(!error.empty()){disconnectDevice();status(QString::fromStdString(error));return;}
+            frame_=acquisition_.snapshot();
+        }
+        if(!recorder_.error().empty()){recorder_.stop();status(QString::fromStdString(recorder_.error()));}
+        if(frame_.depth){haveFrame_=true;}
+        if(frame_.depthFrames!=lastD_){renderDepth();lastD_=frame_.depthFrames;}
+        if(frame_.videoFrames!=lastV_){
+            auto v=frame_.infrared?frame_.ir:frame_.rgb;
+            if(v)video_->showImage(*v);else video_->clearImage();
+            lastV_=frame_.videoFrames;
+        }
+        videoTitle_->setText(frame_.infrared?"Infrared":"RGB camera");
+        if(fpsClock_.elapsed()>=1000){
+            double sec=fpsClock_.restart()/1000.0;
+            dfps_=frame_.depthFrames>=rateD_?(frame_.depthFrames-rateD_)/sec:0;
+            vfps_=frame_.videoFrames>=rateV_?(frame_.videoFrames-rateV_)/sec:0;
+            rateD_=frame_.depthFrames;rateV_=frame_.videoFrames;
+        }
+        metrics_->setText(QString("Depth %1 FPS   |   Video %2 FPS   |   Written %3   |   Queue drops %4   |   Pair drops %5   |   Pool drops %6")
+            .arg(dfps_,0,'f',1).arg(vfps_,0,'f',1).arg(qulonglong(recorder_.written())).arg(qulonglong(recorder_.dropped())).arg(qulonglong(frame_.pairDrops)).arg(qulonglong(frame_.poolDrops)));
+        controls();
+    }
+    void recording(){
+        try{
+            if(recorder_.active()){recorder_.stop();status("Recording stopped");}
+            else{
+                QString parent=QFileDialog::getExistingDirectory(this,"Select recording folder");
+                if(parent.isEmpty())return;
+                QString folder=QDir(parent).filePath("session-"+QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz"));
+                recorder_.start(nativePath(folder));status("Recording to "+folder);
+            }
+        }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+        controls();
+    }
+    void saveSnapshot(){
+        QString folder=QFileDialog::getExistingDirectory(this,"Select snapshot folder");if(folder.isEmpty())return;
+        try{
+            auto save=[&](const QString& name,const cv::Mat& image){
+                std::vector<uchar> bytes;if(!cv::imencode(".png",image,bytes))throw std::runtime_error("PNG encoding failed");
+                QFile f(QDir(folder).filePath(name));if(!f.open(QIODevice::WriteOnly)||f.write(reinterpret_cast<const char*>(bytes.data()),qint64(bytes.size()))!=qint64(bytes.size()))throw std::runtime_error("Snapshot write failed");
+            };
+            if(frame_.depth)save("depth-mm.png",*frame_.depth);
+            if(frame_.rgb)save("rgb.png",*frame_.rgb);
+            if(frame_.ir)save("ir.png",*frame_.ir);
+            status("Snapshots saved");
+        }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+    }
+    void saveCloud(){
+        if(!frame_.depth)return;
+        QString p=QFileDialog::getSaveFileName(this,"Export point cloud","cloud.ply","PLY point clouds (*.ply)");
+        if(p.isEmpty())return;
+        if(!p.endsWith(".ply",Qt::CaseInsensitive))p+=".ply";
+        try{if(exporter_.start(nativePath(p),frame_.depth->clone(),frame_.calibration))status("Exporting point cloud...");}
+        catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+        controls();
+    }
+public:
+    explicit StudioWindow(bool demo=false):synthetic_(demo){
+        setWindowTitle("Kinect Studio — Kinect v1");resize(1180,720);
+        auto *root=new QWidget;auto *layout=new QVBoxLayout(root);
+        auto *top=new QHBoxLayout;devices_=new QComboBox;cameraOnly_=new QCheckBox("Camera only");
+        auto *refresh=new QPushButton("Rescan");connect_=new QPushButton("Connect");
+        top->addWidget(new QLabel("Device"));top->addWidget(devices_,1);top->addWidget(refresh);top->addWidget(cameraOnly_);top->addWidget(connect_);layout->addLayout(top);
+        auto *views=new QHBoxLayout;
+        auto *left=new QVBoxLayout;videoTitle_=new QLabel("RGB camera");video_=new ImagePane("No signal");left->addWidget(videoTitle_);left->addWidget(video_,1);views->addLayout(left,1);
+        auto *right=new QVBoxLayout;right->addWidget(new QLabel("Depth map — click to measure"));depth_=new ImagePane("No signal");right->addWidget(depth_,1);views->addLayout(right,1);layout->addLayout(views,1);
+        auto *tools=new QHBoxLayout;
+        mode_=new QPushButton("RGB / IR");record_=new QPushButton("Start recording");snapshot_=new QPushButton("Save snapshots");cloud_=new QPushButton("Export PLY");
+        tools->addWidget(mode_);tools->addWidget(record_);tools->addWidget(snapshot_);tools->addWidget(cloud_);
+        range_=new QSpinBox;range_->setRange(500,10000);range_->setValue(4500);range_->setSingleStep(500);range_->setSuffix(" mm");tools->addWidget(new QLabel("Depth scale"));tools->addWidget(range_);layout->addLayout(tools);
+        motor_=new QGroupBox("Motor / LED");auto *ml=new QHBoxLayout(motor_);
+        for(auto item:std::vector<std::pair<QString,char>>{{"Tilt up",'w'},{"Tilt down",'x'},{"Green",'1'},{"Red",'2'},{"Yellow",'3'}}){
+            auto *b=new QPushButton(item.first);ml->addWidget(b);QObject::connect(b,&QPushButton::clicked,this,[this,item]{command(item.second);});
+        }
+        layout->addWidget(motor_);metrics_=new QLabel("Waiting for frames");layout->addWidget(metrics_);setCentralWidget(root);
+        setStyleSheet("QMainWindow,QWidget{background:#202a35;color:#edf2f7;} QPushButton,QComboBox,QSpinBox{background:#344658;border:1px solid #52687e;border-radius:4px;padding:7px;} QPushButton:disabled{color:#82909c;background:#283440;} QGroupBox{border:1px solid #52687e;margin-top:12px;padding-top:8px;} QGroupBox::title{subcontrol-origin:margin;left:8px;}");
+        QObject::connect(refresh,&QPushButton::clicked,this,[this]{if(!running_)scan();});
+        QObject::connect(connect_,&QPushButton::clicked,this,[this]{connectDevice();});
+        QObject::connect(mode_,&QPushButton::clicked,this,[this]{command('i');});
+        QObject::connect(record_,&QPushButton::clicked,this,[this]{recording();});
+        QObject::connect(snapshot_,&QPushButton::clicked,this,[this]{saveSnapshot();});
+        QObject::connect(cloud_,&QPushButton::clicked,this,[this]{saveCloud();});
+        QObject::connect(range_,qOverload<int>(&QSpinBox::valueChanged),this,[this](int){renderDepth();});
+        QObject::connect(&timer_,&QTimer::timeout,this,[this]{tick();});
+        fpsClock_.start();timer_.start(33);
+        if(demo){running_=true;devices_->addItem("Synthetic demo");refresh->setEnabled(false);status("Synthetic demo — no hardware");}
+        else scan();
+        controls();
+    }
+    ~StudioWindow()override{timer_.stop();disconnectDevice();}
+    void closeEvent(QCloseEvent* e)override{timer_.stop();disconnectDevice();e->accept();}
+};
+}
+int main(int argc,char** argv){
+    QApplication app(argc,argv);
+    const bool smoke=app.arguments().contains("--smoke-test");
+    StudioWindow window(smoke||app.arguments().contains("--demo"));window.show();
+    if(smoke)QTimer::singleShot(400,&app,&QApplication::quit);
+    return app.exec();
+}

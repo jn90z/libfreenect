@@ -62,3 +62,15 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: ctest --test-dir build-sanitized --output-on-failure
+  qt-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libopencv-dev qt6-base-dev
+      - run: cmake -S studio -B build-qt -DCMAKE_BUILD_TYPE=Release -DSTUDIO_QT=ON
+      - run: cmake --build build-qt --parallel 2
+      - run: ctest --test-dir build-qt --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinect-studio-qt-linux
+          path: build-qt/bin/kinect-studio-qt
