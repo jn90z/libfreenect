@@ -1,5 +1,75 @@
-libfreenect
-===========
+# libfreenect + Kinect Studio
+
+[![Kinect Studio CI](https://github.com/jn90z/libfreenect/actions/workflows/kinect-studio.yml/badge.svg?branch=feature%2Fstudio-driver-integration)](https://github.com/jn90z/libfreenect/actions/workflows/kinect-studio.yml)
+[![Driver hardening CI](https://github.com/jn90z/libfreenect/actions/workflows/driver-hardening.yml/badge.svg?branch=feature%2Fstudio-driver-integration)](https://github.com/jn90z/libfreenect/actions/workflows/driver-hardening.yml)
+
+This fork of [OpenKinect/libfreenect](https://github.com/OpenKinect/libfreenect) adds **Kinect Studio**, a C++17 / Qt 6 desktop application for Kinect v1 visualization, point cloud inspection, measurement and recording, alongside targeted driver reliability improvements.
+
+> **Development preview:** Windows x64 and Linux CI passed on source commit `a11090a`. Physical Kinect testing is still outstanding. The proposed v0.1.0-alpha is not a published release. Kinect v2 (Xbox One) requires [libfreenect2](https://github.com/OpenKinect/libfreenect2).
+
+## Download Kinect Studio
+
+**[Windows x64 portable preview (46.35 MB)](https://github.com/jn90z/libfreenect/actions/runs/49189943060/artifacts/16708216348)** — [verified workflow run](https://github.com/jn90z/libfreenect/actions/runs/49189943060). GitHub sign-in may be required. Actions artifacts are temporary; if the link expires, open the [latest successful Studio workflow](https://github.com/jn90z/libfreenect/actions/workflows/kinect-studio.yml) for the integration branch and download `Kinect-Studio-Windows-x64-preview`.
+
+1. Extract the complete ZIP to a writable directory.
+2. Run `kinect-studio-qt.exe`. Keep the adjacent DLLs and platform plugins.
+3. To explore without hardware, run ` .\kinect-studio-qt.exe --demo` from PowerShell.
+4. For a physical Kinect v1, connect external power and USB and configure the correct libusbK interfaces with [Zadig](https://zadig.akeo.ie/). Do not replace unrelated USB drivers.
+5. Rescan, select the device, and connect. Try Camera only if the motor interface is unavailable.
+
+See [Windows setup](studio/packaging/WINDOWS.md) for runtime and firmware notes. No Kinect firmware is distributed.
+
+## Kinect Studio features
+
+| Area | Capabilities |
+| --- | --- |
+| Live cameras | RGB or IR video, 16-bit millimeter depth, adjustable depth coloring, delivered FPS and drop counters |
+| 3D inspection | Orbit, pan, zoom, adjustable point density/size, freeze, depth coloring and calibrated RGB mapping |
+| Measurement | Click for pixel depth; freeze a frame and select two points to report XYZ separation and Euclidean distance |
+| Export | PNG snapshots, binary XYZ or XYZRGB PLY in meters |
+| Recording | Background PNG recording, timestamp pairing, bounded queues, calibration metadata in Qt sessions |
+| Playback | Open sessions without hardware, play/pause, frame stepping, timeline and nominal speed control |
+| Device control | Enumeration, camera-only mode, tilt and LEDs on supported hardware |
+| Testing | Synthetic demo, regression tests, sanitizer CI, mocked USB fault tests |
+
+## Build and documentation
+
+- [Studio build, controls, architecture and file formats](studio/README.md)
+- [Windows packaging and setup](studio/packaging/WINDOWS.md)
+- [Driver hardening](DRIVER_HARDENING.md) and [integration notes](INTEGRATION.md)
+- [Alpha acceptance checklist](studio/ALPHA_ACCEPTANCE.md) and [draft release notes](studio/RELEASE_NOTES_ALPHA.md)
+
+On Ubuntu 24.04:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake libusb-1.0-0-dev libopencv-dev qt6-base-dev
+cmake -S studio -B build-studio -DCMAKE_BUILD_TYPE=Release -DSTUDIO_QT=ON
+cmake --build build-studio --parallel
+ctest --test-dir build-studio --output-on-failure
+./build-studio/bin/kinect-studio-qt --demo
+```
+
+Windows CI uses official precompiled Qt 6.8.3, OpenCV 4.12.0 and libusb 1.0.29 SDKs instead of building third-party libraries with vcpkg. OpenCV and libusb archives are verified against pinned SHA-256 digests. Both the original OpenCV viewer and the Qt viewer are packaged.
+
+## Branches
+
+| Branch | Purpose |
+| --- | --- |
+| `master` | Original upstream baseline |
+| `feature/kinect-studio` | Initial optimized Studio implementation |
+| `feature/driver-hardening` | Independent driver reliability changes |
+| `feature/studio-driver-integration` | Current combined application and driver development |
+
+## Known limitations
+
+CPU rendering, synchronous playback decoding, nominal playback timing, provisional sensor timestamp tolerance, no automatic reconnect, no verified measurement accuracy, and no multi-frame mesh reconstruction. Frozen cloud previews do not change the current-frame PLY export source. Physical USB behavior is not proven by synthetic tests. Public redistribution requires review of third-party license obligations.
+
+---
+
+## Original OpenKinect driver documentation
+
+The following upstream documentation is retained for driver users, wrappers, contributors and licensing.
 
 libfreenect is a userspace driver for the Microsoft Kinect.
 It runs on Linux, OSX, and Windows and supports

@@ -1,6 +1,6 @@
 # Kinect Studio v0.1.0-alpha — acceptance plan
 
-Status: candidate, not released. Do not tag or publicly distribute until Windows packaging and license review are complete. The Linux integration build at 071755c passed standard, Qt and sanitizer checks; the packaging revision is pending Windows validation.
+Status: candidate, not released. Windows and Linux automated checks and portable package verification passed at a11090a. Physical validation and redistribution review remain release gates.
 
 ## A. Package validation (no Kinect required)
 
