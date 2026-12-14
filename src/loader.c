@@ -69,7 +69,8 @@ static int get_reply(fnusb_dev* dev) {
 		return -1;
 	}
 	if(fn_le32(buffer.status) != 0) {
-		FN_ERROR("Notice reading reply: last uint32_t was nonzero: %d\n", buffer.status);
+		FN_ERROR("Firmware reply reported nonzero status: %u\n", fn_le32(buffer.status));
+		return -EIO;
 	}
 	FN_INFO("Reading reply: ");
 	int i;
@@ -283,6 +284,7 @@ FN_INTERNAL int upload_firmware_from_memory(fnusb_dev* dev, unsigned char * fw_f
 			total_bytes_sent += to_send;
 		}
 		res = get_reply(dev);
+		if (res != 0) return res;
 		addr += (uint32_t)read;
 		dev->parent->audio_tag++;
 	} while (read > 0);
@@ -303,6 +305,7 @@ FN_INTERNAL int upload_firmware_from_memory(fnusb_dev* dev, unsigned char * fw_f
 		return -1;
 	}
 	res = get_reply(dev);
+	if (res != 0) return res;
 	dev->parent->audio_tag++;
 	FN_INFO("Firmware successfully uploaded and launched.  Device will disconnect and reenumerate.\n");
 	return 0;
@@ -321,20 +324,25 @@ FN_INTERNAL int upload_cemd_data(fnusb_dev* dev) {
 	FN_INFO("Starting CEMD data upload:\n");
 	int res;
 	int transferred;
+	const char* cemd_filename = "cemd_data.bin";
+	FILE* cf = fopen(cemd_filename, "rb");
+	if(cf == NULL) {
+		FN_ERROR("upload_cemd_data: Failed to open %s: error %d", cemd_filename, errno);
+		return errno ? -errno : -EIO;
+	}
+	if (fseek(cf, 0, SEEK_END) != 0 || ftell(cf) != 0x64014L || fseek(cf, 0, SEEK_SET) != 0) {
+		fclose(cf);
+		return -EINVAL;
+	}
 	res = fnusb_bulk(dev, 1, (unsigned char*)&cemdcmd, sizeof(cemdcmd), &transferred);
 	if(res != 0 || transferred != sizeof(cemdcmd)) {
 		FN_ERROR("Error: res: %d\ttransferred: %d (expected %d)\n", res, transferred, (int)sizeof(cemdcmd));
-		return -1;
+		fclose(cf); return -1;
 	}
 	res = get_reply(dev);
+		if (res != 0) { fclose(cf); return res; }
 	dev->parent->audio_tag++;
 
-	const char* cemd_filename = "cemd_data.bin";
-	FILE* cf = fopen(cemd_filename, "r");
-	if(cf == NULL) {
-		FN_ERROR("upload_cemd_data: Failed to open %s: error %d", cemd_filename, errno);
-		return errno;
-	}
 	uint32_t addr = 0x00000000;
 	int read = 0;
 	unsigned char page[0x4000];
@@ -354,7 +362,7 @@ FN_INTERNAL int upload_cemd_data(fnusb_dev* dev) {
 		res = fnusb_bulk(dev, 1, (unsigned char*)&cemdcmd, sizeof(cemdcmd), &transferred);
 		if(res != 0 || transferred != sizeof(cemdcmd)) {
 			FN_ERROR("Error: res: %d\ttransferred: %d (expected %d)\n",res, transferred, (int)sizeof(cemdcmd));
-			return -1;
+			fclose(cf); return -1;
 		}
 		int bytes_sent = 0;
 		while(bytes_sent < read) {
@@ -362,14 +370,16 @@ FN_INTERNAL int upload_cemd_data(fnusb_dev* dev) {
 			res = fnusb_bulk(dev, 1, &page[bytes_sent], to_send, &transferred);
 			if(res != 0 || transferred != to_send) {
 				FN_ERROR("Error: res: %d\ttransferred: %d (expected %d)\n",res, transferred, to_send);
-				return -1;
+				fclose(cf); return -1;
 			}
 			bytes_sent += to_send;
 		}
 		res = get_reply(dev);
+		if (res != 0) { fclose(cf); return res; }
 		addr += (uint32_t)read;
 		dev->parent->audio_tag++;
 	} while (read > 0);
+	if (ferror(cf) || addr != 0x64014u) { fclose(cf); return -EIO; }
 	fclose(cf);
 	cf = NULL;
 
@@ -384,6 +394,7 @@ FN_INTERNAL int upload_cemd_data(fnusb_dev* dev) {
 		return -1;
 	}
 	res = get_reply(dev);
+	if (res != 0) return res;
 	dev->parent->audio_tag++;
 	FN_INFO("CEMD data uploaded successfully.\n");
 	return 0;

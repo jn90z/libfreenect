@@ -41,10 +41,10 @@ typedef struct {uint8_t magic[2];uint16_t len,cmd,tag;} cam_hdr;
 typedef struct {uint32_t magic,tag,bytes,cmd,addr,unk;} bootloader_command;
 typedef struct {uint32_t magic;uint16_t ver_minor,ver_major,ver_release,ver_patch;uint32_t base_addr,size,entry_addr;} firmware_header;
 typedef struct {uint32_t magic,tag,status;} bootloader_status_code;
-static int bulk_calls,bulk_short,control_calls,control_mode;
+static int bulk_calls,bulk_short,bulk_status,ack_count,fail_ack,control_calls,control_mode;
 static int fnusb_bulk(fnusb_dev *d,int ep,unsigned char *b,int len,int *n){
     bulk_calls++;
-    if(ep==0x81){bootloader_status_code s={0x0a6fe000,d->parent->audio_tag,0};memcpy(b,&s,sizeof(s));*n=bulk_short?4:sizeof(s);}
+    if(ep==0x81){ack_count++;bootloader_status_code s={0x0a6fe000,d->parent->audio_tag,(uint32_t)(bulk_status || (fail_ack && ack_count==fail_ack))};memcpy(b,&s,sizeof(s));*n=bulk_short?4:sizeof(s);}
     else *n=len;
     return 0;
 }
@@ -90,6 +90,11 @@ int main(void){
     assert(bulk_calls==0);
     bulk_short=1;assert(get_reply(&u)<0);
     bulk_short=0;assert(get_reply(&u)==0);
+    bulk_status=1;assert(get_reply(&u)==-EIO);bulk_status=0;
+    h.base_addr=0x80000;h.entry_addr=h.base_addr;h.magic=0xCA77F00D;
+    bulk_calls=ack_count=0;fail_ack=1;assert(upload_firmware_from_memory(&u,(unsigned char*)&h,sizeof(h))==-EIO);assert(bulk_calls==3);
+    bulk_calls=ack_count=0;fail_ack=2;assert(upload_firmware_from_memory(&u,(unsigned char*)&h,sizeof(h))==-EIO);assert(bulk_calls==5);
+    bulk_calls=ack_count=0;fail_ack=0;assert(upload_firmware_from_memory(&u,(unsigned char*)&h,sizeof(h))==0);assert(bulk_calls==5);
     puts("Malformed audio channels, control transfers and firmware inputs passed");
     return 0;
 }
