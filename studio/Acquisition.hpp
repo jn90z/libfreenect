@@ -2,6 +2,7 @@
 #pragma once
 #include "Recorder.hpp"
 #include "PointCloud.hpp"
+#include "Geometry.hpp"
 #include "FramePipeline.hpp"
 #include <opencv2/opencv.hpp>
 #include <atomic>
@@ -19,6 +20,7 @@ struct FrameSnapshot {
     bool infrared=false;
     CloudCalibration calibration;
     uint64_t poolDrops=0,pairDrops=0;
+    std::shared_ptr<const ColorRegistration> registration;
 };
 
 class Acquisition {

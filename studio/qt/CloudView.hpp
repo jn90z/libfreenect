@@ -10,6 +10,8 @@ class CloudView : public QWidget {
     std::shared_ptr<const cv::Mat> depth_;
     CloudCalibration calibration_;
     QImage image_;
+    cv::Mat color_;
+    bool rgbMode_=false;
     std::vector<float> zbuffer_;
     QPointF last_,pan_;
     double yaw_=0,pitch_=0,zoom_=1;
@@ -25,7 +27,8 @@ protected:
     void wheelEvent(QWheelEvent*) override;
 public:
     explicit CloudView(QWidget* parent=nullptr);
-    void setFrame(std::shared_ptr<const cv::Mat> depth,CloudCalibration cal);
+    void setFrame(std::shared_ptr<const cv::Mat> depth,CloudCalibration cal,const cv::Mat& color={});
+    void setRgbMode(bool on){rgbMode_=on;dirty_=true;update();}
     void setStride(int value);
     void setPointSize(int value);
     void resetView();

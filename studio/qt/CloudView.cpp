@@ -10,8 +10,8 @@
 CloudView::CloudView(QWidget* parent):QWidget(parent){
     setMinimumSize(320,240);setFocusPolicy(Qt::StrongFocus);
 }
-void CloudView::setFrame(std::shared_ptr<const cv::Mat> depth,CloudCalibration cal){
-    depth_=std::move(depth);calibration_=cal;dirty_=true;update();
+void CloudView::setFrame(std::shared_ptr<const cv::Mat> depth,CloudCalibration cal,const cv::Mat& color){
+    depth_=std::move(depth);calibration_=cal;color_=color;dirty_=true;update();
 }
 void CloudView::setStride(int n){stride_=std::clamp(n,1,8);dirty_=true;update();}
 void CloudView::setPointSize(int n){pointSize_=std::clamp(n,1,5);dirty_=true;update();}
@@ -54,6 +54,7 @@ void CloudView::render(){
             int px=int(sx),py=int(sy2);++count_;
             double t=std::clamp(z/5.0,0.0,1.0);
             QRgb color=qRgb(int(50+205*t),int(205-95*t),int(245-180*t));
+            if(rgbMode_&&!color_.empty()){auto bgr=color_.at<cv::Vec3b>(y,x);color=qRgb(bgr[2],bgr[1],bgr[0]);}
             for(int dy=0;dy<pointSize_;++dy)for(int dx=0;dx<pointSize_;++dx){
                 int ix=px+dx,iy=py+dy;if(ix<0||ix>=w||iy<0||iy>=h)continue;
                 size_t i=size_t(iy)*w+ix;
@@ -66,7 +67,7 @@ void CloudView::paintEvent(QPaintEvent*){
     if(dirty_)render();
     QPainter p(this);p.drawImage(rect(),image_);
     p.setPen(QColor(210,225,240));
-    p.drawText(12,22,QString("Visible samples: %1 | depth-colored").arg(qulonglong(count_)));
+    p.drawText(12,22,QString("Visible samples: %1 | %2").arg(qulonglong(count_)).arg(rgbMode_&&!color_.empty()?"registered RGB":"depth-colored"));
     p.drawText(12,height()-12,"Left drag: orbit | Right drag: pan | Wheel: zoom");
     if(!depth_)p.drawText(rect(),Qt::AlignCenter,"No depth signal");
 }

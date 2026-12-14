@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Acquisition.hpp"
 #include "CloudView.hpp"
+#include "Geometry.hpp"
+#include <functional>
 #include <QTabWidget>
 #include <QApplication>
 #include <QMainWindow>
@@ -42,6 +44,7 @@ class ImagePane : public QLabel {
     QImage image_;
     std::shared_ptr<const cv::Mat> depth_;
 public:
+    std::function<void(int,int,std::shared_ptr<const cv::Mat>)> picked;
     explicit ImagePane(const QString& text):QLabel(text){
         setAlignment(Qt::AlignCenter);setMinimumSize(280,210);
         setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
@@ -65,6 +68,7 @@ public:
                 if(p.x()>=0&&p.y()>=0&&p.x()<sz.width()&&p.y()<sz.height()){
                     int x=int(p.x()*depth_->cols/sz.width()),y=int(p.y()*depth_->rows/sz.height());
                     auto z=depth_->at<uint16_t>(y,x);
+                    if(picked)picked(x,y,depth_);
                     setToolTip(z?QString("Depth at (%1, %2): %3 mm").arg(x).arg(y).arg(z):QString("Invalid depth"));
                     QToolTip::showText(e->globalPosition().toPoint(),toolTip(),this);
                 }
@@ -83,7 +87,27 @@ class StudioWindow : public QMainWindow {
     QTabWidget* tabs_=nullptr;
     CloudView* cloudView_=nullptr;
     uint64_t cloudFrame_=0;
-    bool cloudFrozen_=false;
+    bool cloudFrozen_=false,rgbCloud_=false;
+    std::optional<cv::Vec3d> measureA_;
+    QLabel* measurement_=nullptr;
+    std::shared_ptr<const cv::Mat> measureFrame_;
+    CloudCalibration measureCal_;
+    bool measuring_=false;
+    cv::Mat colorFor(const FrameSnapshot& f){
+        if(!f.depth||!f.rgb||f.infrared)return {};
+        if(synthetic_)return f.rgb->clone();
+        if(!f.registration||timestampDistance(f.depthTime,f.rgbTime)>1000000)return {};
+        return registerColor(*f.depth,*f.rgb,*f.registration);
+    }
+    void updateCloud(){cloudView_->setFrame(frame_.depth,frame_.calibration,rgbCloud_?colorFor(frame_):cv::Mat{});}
+    void pick(int x,int y,std::shared_ptr<const cv::Mat> image){
+        if(!measuring_||image!=measureFrame_)return;
+        auto p=worldPoint(*image,measureCal_,x,y);
+        if(!p){measurement_->setText("Invalid depth — select another point");return;}
+        if(!measureA_){measureA_=p;measurement_->setText("Point A set — select point B");return;}
+        auto delta=*p-*measureA_;
+        measurement_->setText(QString("Distance: %1 mm | ΔX %2 | ΔY %3 | ΔZ %4 mm").arg(cv::norm(delta)*1000,0,'f',1).arg(delta[0]*1000,0,'f',1).arg(delta[1]*1000,0,'f',1).arg(delta[2]*1000,0,'f',1));measureA_.reset();
+    }
     QLabel *videoTitle_=nullptr,*metrics_=nullptr;
     QPushButton *connect_=nullptr,*record_=nullptr,*mode_=nullptr,*snapshot_=nullptr,*cloud_=nullptr;
     QComboBox *devices_=nullptr;
@@ -117,7 +141,7 @@ class StudioWindow : public QMainWindow {
     void disconnectDevice(){
         if(running_&&!synthetic_)acquisition_.stop();
         recorder_.stop();running_=false;haveFrame_=false;frame_={};
-        video_->clearImage();depth_->clearImage();cloudView_->setFrame({},{});cloudFrame_=0;
+        measuring_=false;measureFrame_.reset();measureA_.reset();video_->clearImage();depth_->clearImage();cloudView_->setFrame({},{});cloudFrame_=0;
         controls();
         auto error=acquisition_.error();status(error.empty()?"Disconnected":QString::fromStdString(error));
     }
@@ -132,7 +156,7 @@ class StudioWindow : public QMainWindow {
     }
     void command(char key){if(!acquisition_.command(key))status("Device command unavailable");}
     void renderDepth(){
-        if(!frame_.depth)return;
+        if(!frame_.depth||measuring_)return;
         frame_.depth->convertTo(gray_,CV_8U,255.0/range_->value());
         cv::applyColorMap(gray_,colored_,cv::COLORMAP_TURBO);
         colored_.setTo(cv::Scalar(0,0,0),*frame_.depth==0);
@@ -159,8 +183,8 @@ class StudioWindow : public QMainWindow {
         }
         if(!recorder_.error().empty()){recorder_.stop();status(QString::fromStdString(recorder_.error()));}
         haveFrame_=bool(frame_.depth);
-        if(!frame_.depth){depth_->clearImage();if(!cloudFrozen_)cloudView_->setFrame({},{});}
-        if(tabs_->currentIndex()==1&&!cloudFrozen_&&frame_.depth&&cloudFrame_!=frame_.depthFrames){cloudView_->setFrame(frame_.depth,frame_.calibration);cloudFrame_=frame_.depthFrames;}
+        if(!frame_.depth){if(!measuring_)depth_->clearImage();if(!cloudFrozen_)cloudView_->setFrame({},{});}
+        if(tabs_->currentIndex()==1&&!cloudFrozen_&&frame_.depth&&cloudFrame_!=frame_.depthFrames){updateCloud();cloudFrame_=frame_.depthFrames;}
         if(frame_.depthFrames!=lastD_){renderDepth();lastD_=frame_.depthFrames;}
         if(frame_.videoFrames!=lastV_){
             auto v=frame_.infrared?frame_.ir:frame_.rgb;
@@ -208,7 +232,7 @@ class StudioWindow : public QMainWindow {
         QString p=QFileDialog::getSaveFileName(this,"Export point cloud","cloud.ply","PLY point clouds (*.ply)");
         if(p.isEmpty())return;
         if(!p.endsWith(".ply",Qt::CaseInsensitive))p+=".ply";
-        try{if(exporter_.start(nativePath(p),frame_.depth->clone(),frame_.calibration))status("Exporting point cloud...");}
+        try{if(exporter_.start(nativePath(p),frame_.depth->clone(),frame_.calibration,rgbCloud_?colorFor(frame_):cv::Mat{}))status("Exporting point cloud...");}
         catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
         controls();
     }
@@ -224,18 +248,26 @@ public:
         auto *right=new QVBoxLayout;right->addWidget(new QLabel("Depth map — click to measure"));depth_=new ImagePane("No signal");right->addWidget(depth_,1);views->addLayout(right,1);tabs_->addTab(viewPage,"Live cameras");
         auto *cloudPage=new QWidget;auto *cl=new QVBoxLayout(cloudPage);auto *ct=new QHBoxLayout;
         auto *stride=new QSpinBox;stride->setRange(1,8);stride->setValue(3);auto *size=new QSpinBox;size->setRange(1,5);size->setValue(2);
+        auto *rgbColor=new QCheckBox("Registered RGB");ct->addWidget(rgbColor);
         auto *freeze=new QCheckBox("Freeze cloud");auto *reset=new QPushButton("Reset view");
         ct->addWidget(new QLabel("Sampling step"));ct->addWidget(stride);ct->addWidget(new QLabel("Point size"));ct->addWidget(size);ct->addWidget(freeze);ct->addStretch();ct->addWidget(reset);cl->addLayout(ct);
         cloudView_=new CloudView;cl->addWidget(cloudView_,1);tabs_->addTab(cloudPage,"3D point cloud");layout->addWidget(tabs_,1);
         QObject::connect(stride,qOverload<int>(&QSpinBox::valueChanged),cloudView_,&CloudView::setStride);
         QObject::connect(size,qOverload<int>(&QSpinBox::valueChanged),cloudView_,&CloudView::setPointSize);
         QObject::connect(reset,&QPushButton::clicked,cloudView_,&CloudView::resetView);
+        QObject::connect(rgbColor,&QCheckBox::toggled,this,[this](bool on){rgbCloud_=on;cloudView_->setRgbMode(on);if(!cloudFrozen_)updateCloud();});
         QObject::connect(freeze,&QCheckBox::toggled,this,[this](bool checked){cloudFrozen_=checked;if(!checked)cloudFrame_=0;});
-        QObject::connect(tabs_,&QTabWidget::currentChanged,this,[this](int i){if(i==1&&!cloudFrozen_){cloudView_->setFrame(frame_.depth,frame_.calibration);cloudFrame_=frame_.depthFrames;}});
+        QObject::connect(tabs_,&QTabWidget::currentChanged,this,[this](int i){if(i==1&&!cloudFrozen_){updateCloud();cloudFrame_=frame_.depthFrames;}});
         auto *tools=new QHBoxLayout;
         mode_=new QPushButton("RGB / IR");record_=new QPushButton("Start recording");snapshot_=new QPushButton("Save snapshots");cloud_=new QPushButton("Export PLY");
         tools->addWidget(mode_);tools->addWidget(record_);tools->addWidget(snapshot_);tools->addWidget(cloud_);
         range_=new QSpinBox;range_->setRange(500,10000);range_->setValue(4500);range_->setSingleStep(500);range_->setSuffix(" mm");tools->addWidget(new QLabel("Depth scale"));tools->addWidget(range_);layout->addLayout(tools);
+        auto *measureRow=new QHBoxLayout;auto *measure=new QPushButton("Freeze / measure two points");measurement_=new QLabel("Measurement inactive");measureRow->addWidget(measure);measureRow->addWidget(measurement_,1);layout->addLayout(measureRow);
+        depth_->picked=[this](int x,int y,std::shared_ptr<const cv::Mat> image){pick(x,y,std::move(image));};
+        QObject::connect(measure,&QPushButton::clicked,this,[this]{
+            if(measuring_){measuring_=false;measureFrame_.reset();measureA_.reset();measurement_->setText("Measurement inactive");renderDepth();return;}
+            if(!frame_.depth)return;tabs_->setCurrentIndex(0);renderDepth();measureFrame_=frame_.depth;measureCal_=frame_.calibration;measureA_.reset();measuring_=true;measurement_->setText("Frozen depth — select point A");
+        });
         motor_=new QGroupBox("Motor / LED");auto *ml=new QHBoxLayout(motor_);
         for(auto item:std::vector<std::pair<QString,char>>{{"Tilt up",'w'},{"Tilt down",'x'},{"Green",'1'},{"Red",'2'},{"Yellow",'3'}}){
             auto *b=new QPushButton(item.first);ml->addWidget(b);QObject::connect(b,&QPushButton::clicked,this,[this,item]{command(item.second);});

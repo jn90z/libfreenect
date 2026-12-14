@@ -107,6 +107,17 @@ struct KinectDevice {
         check(freenect_start_depth(dev),"Depth restart failed"); depthRunning=true;
         check(freenect_start_video(dev),"Video restart failed"); videoRunning=true;
     }
+    std::shared_ptr<const ColorRegistration> colorRegistration() const {
+        auto raw=freenect_copy_registration(dev);
+        struct Cleanup { freenect_registration& r; ~Cleanup(){freenect_destroy_registration(&r);} } cleanup{raw};
+        if(!raw.registration_table||!raw.depth_to_rgb_shift)return {};
+        auto r=std::make_shared<ColorRegistration>();
+        r->offset=raw.reg_pad_info.start_lines*480;
+        r->coordinates.reserve(640*480);
+        for(int i=0;i<640*480;++i)r->coordinates.emplace_back(raw.registration_table[i][0],raw.registration_table[i][1]);
+        r->shifts.assign(raw.depth_to_rgb_shift,raw.depth_to_rgb_shift+FREENECT_DEPTH_MM_MAX_VALUE);
+        return r;
+    }
     CloudCalibration calibration() const {
         double x0,y0,x1,y1;
         freenect_camera_to_world(dev,0,0,1000,&x0,&y0);
@@ -139,6 +150,7 @@ void Acquisition::run(int index,bool motor,uint32_t maxSkew){
     try {
         KinectDevice d;d.recorder=&recorder_;d.maxSkew=maxSkew;d.open(index,motor);
         const auto calibration=d.calibration();
+        const auto registration=d.colorRegistration();
         auto lastFrame=std::chrono::steady_clock::now();
         uint64_t previous=0;
         while(!stopping_){
@@ -164,7 +176,7 @@ void Acquisition::run(int index,bool motor,uint32_t maxSkew){
             }
             if(std::chrono::steady_clock::now()-lastFrame>std::chrono::seconds(5)) throw std::runtime_error("No depth frames for five seconds");
             {std::lock_guard<std::mutex> lock(mutex_);
-             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration,d.poolDrops,d.pairer.discarded()};}
+             latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration,d.poolDrops,d.pairer.discarded(),registration};}
         }
         if(d.close()<0)throw std::runtime_error("USB shutdown failed; retrying during cleanup");
     } catch(const std::exception& e){std::lock_guard<std::mutex> lock(mutex_);error_=e.what();}
