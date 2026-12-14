@@ -4,6 +4,9 @@ on:
     branches: [feature/kinect-studio, feature/studio-driver-integration, master]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: studio-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -25,31 +28,49 @@ jobs:
           path: build-studio/bin/kinect-studio
   windows:
     runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
     steps:
       - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+      - run: New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE
+        shell: pwsh
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-win2022-x64-${{ hashFiles('.github/workflows/kinect-studio.yml') }}
+          restore-keys: vcpkg-win2022-x64-
       - name: Install dependencies
         shell: pwsh
         run: vcpkg install libusb:x64-windows opencv4:x64-windows
       - name: Configure
         shell: pwsh
         run: |
-          cmake -S studio -B build-studio -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DLIBUSB_1_INCLUDE_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/include/libusb-1.0" "-DLIBUSB_1_LIBRARY=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/lib/libusb-1.0.lib"
+          cmake -S studio -B build-studio -A x64 -DSTUDIO_QT=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" "-DLIBUSB_1_INCLUDE_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/include/libusb-1.0" "-DLIBUSB_1_LIBRARY=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/lib/libusb-1.0.lib"
       - run: cmake --build build-studio --config Release --parallel 2
-      - run: ctest --test-dir build-studio -C Release --output-on-failure
-      - name: Stage and smoke test
+      - name: Test Windows application
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist
-          Get-ChildItem build-studio -Recurse -Filter kinect-studio.exe | Select-Object -First 1 | Copy-Item -Destination dist
-          Get-ChildItem build-studio -Recurse -Filter freenect.dll | Select-Object -First 1 | Copy-Item -Destination dist
-          Copy-Item "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin/*.dll" dist
-          Copy-Item APACHE20,GPL2,CONTRIB,studio/README.md dist
-          & ./dist/kinect-studio.exe --help
+          $env:PATH = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin;$env:QT_ROOT_DIR/bin;$env:PATH"
+          $driver = Get-ChildItem build-studio -Recurse -Filter freenect.dll | Select-Object -First 1
+          if (!$driver) { throw 'Missing freenect.dll' }
+          $env:PATH = "$($driver.DirectoryName);$env:PATH"
+          ctest --test-dir build-studio -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and verify portable application
+        shell: pwsh
+        run: ./studio/packaging/package-windows.ps1 -BuildDirectory build-studio -Destination dist
       - uses: actions/upload-artifact@v4
         with:
-          name: kinect-studio-windows-x64
+          name: Kinect-Studio-Windows-x64-preview
           path: dist/
+          if-no-files-found: error
+          retention-days: 30
   sanitizers:
     runs-on: ubuntu-24.04
     steps:

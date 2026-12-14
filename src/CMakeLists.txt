@@ -31,6 +31,10 @@ install (TARGETS freenect
 
 add_library (freenectstatic STATIC ${SRC})
 set_target_properties (freenectstatic PROPERTIES OUTPUT_NAME freenect)
+# MSVC uses .lib for both import and static libraries; avoid a name collision.
+IF(WIN32)
+  set_target_properties(freenectstatic PROPERTIES OUTPUT_NAME freenectstatic)
+ENDIF()
 IF(UNIX AND NOT APPLE)
   SET_TARGET_PROPERTIES (freenectstatic PROPERTIES COMPILE_FLAGS "-fPIC")
 ENDIF()
