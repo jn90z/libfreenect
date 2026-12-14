@@ -31,10 +31,18 @@ foreach ($dep in @('opencv','libusb')) {
     $dir = Join-Path $licenses $dep
     New-Item -ItemType Directory -Force $dir | Out-Null
     $base = Join-Path $env:STUDIO_PREBUILT_ROOT $dep
-    Get-ChildItem $base -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE|COPYRIGHT)(\..*)?
+    Get-ChildItem $base -Recurse -File | Where-Object {
+        $_.BaseName -in @('LICENSE','COPYING','NOTICE','COPYRIGHT')
+    } | ForEach-Object {
+        $relative = $_.FullName.Substring($base.Length+1)
+        $target = Join-Path $dir $relative
+        New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+        Copy-Item $_.FullName $target
+    }
+}
 $qtLicenses = Join-Path $env:QT_ROOT_DIR 'LICENSES'
 if (Test-Path $qtLicenses) { Copy-Item $qtLicenses (Join-Path $licenses 'Qt') -Recurse }
-# Do not rely on the development Qt or vcpkg PATH during the staged smoke test.
+# Do not rely on the development Qt or dependency SDK PATH during the staged smoke test.
 $env:PATH = "$dest;$env:SystemRoot\System32;$env:SystemRoot"
 $env:QT_PLUGIN_PATH = ''
 $env:QT_QPA_PLATFORM_PLUGIN_PATH = ''
