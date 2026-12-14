@@ -7,3 +7,5 @@
 5. Rescan, select the device, connect, test RGB/depth, IR, tilt/LED, recording/playback, export and unplug/reconnect. Use a known target distance for measurement checks.
 
 This is an unsigned development artifact, not a validated installer. No firmware is bundled. Build uses Qt 6.8.3 dynamically linked, OpenCV and libusb; dependency notices are collected where available. Review complete redistribution obligations (including Qt LGPL notices/source availability) before publishing a public release. SHA256SUMS.txt records package-file hashes, not a signature. A successful synthetic smoke test does not certify real hardware operation.
+
+Windows CI uses official OpenCV 4.12.0 and libusb 1.0.29 precompiled x64 binaries, with pinned archive SHA-256 checksums. Qt 6.8.3 remains precompiled. The package is Release-only and the staged runtime is smoke-tested independently of the SDK paths. See fetch-windows-deps.ps1 for reproducible dependency retrieval.

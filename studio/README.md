@@ -19,7 +19,7 @@ cmake -S studio -B build-studio -DCMAKE_BUILD_TYPE=Release
 cmake --build build-studio --parallel
 ./build-studio/bin/kinect-studio --help
 ```
-Windows: see the GitHub Actions workflow for the vcpkg and CMake commands.
+Windows: see the GitHub Actions workflow for the precompiled dependency download and CMake commands.
 
 ## Controls
 Q/Esc quit; P exports cloud.ply; S exports rgb.png and depth-mm.png; W/X tilt by 5 degrees; 1/2/3 LED green/red/yellow. Exports overwrite prior files in the working directory. The snapshots are not guaranteed synchronized. PLY points are uncolored and in camera coordinates, not a mesh.
@@ -56,7 +56,7 @@ The acquisition thread copies the device registration tables once. The GUI maps 
 Open a session folder containing frames.csv, then use Play/Pause, Previous/Next, timeline and 0.25–4x speed. Playback uses nominal 30 FPS rather than interpreting native sensor ticks; decoding is currently synchronous and actual playback rate depends on storage and CPU. New Qt recordings save calibration.txt (geometry and registration tables) for offline 3D, color and measurements. Legacy and CLI recordings without calibration still support 2D replay but not calibrated 3D. Session reader checks manifest fields, file names, image sizes/types and metadata bounds. Playback is mutually exclusive with live streaming. Session roundtrip tests cover depth preservation, metadata, legacy behavior and invalid file names.
 
 ## Portable Windows preview package
-The Windows job installs Qt 6.8.3, caches vcpkg binary packages, builds both viewers, runs CTest, stages DLLs and Qt plugins using windeployqt, and runs the staged synthetic GUI smoke test with a reduced PATH. Download the `Kinect-Studio-Windows-x64-preview` artifact only after its job passes. See [Windows setup](packaging/WINDOWS.md). This is an unsigned development package, not a released installer.
+The Windows job installs Qt 6.8.3, downloads and SHA-256 verifies official OpenCV 4.12.0 and libusb 1.0.29 Windows binary archives (cached downloads; no vcpkg compilation), builds both viewers, runs CTest, stages DLLs and Qt plugins using windeployqt, and runs the staged synthetic GUI smoke test with a reduced PATH. Download the `Kinect-Studio-Windows-x64-preview` artifact only after its job passes. See [Windows setup](packaging/WINDOWS.md). This is an unsigned development package, not a released installer.
 
 ## Alpha acceptance
 See [acceptance checklist](ALPHA_ACCEPTANCE.md) and [draft release notes](RELEASE_NOTES_ALPHA.md). v0.1.0-alpha is a proposed milestone, not a published release. Windows packaging and hardware validation remain gates.
