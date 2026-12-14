@@ -110,7 +110,7 @@ int update_tilt_state_alt(freenect_device *dev)
 
 	int transferred = 0;
 	int res = 0;
-	fn_alt_motor_command cmd;
+	fn_alt_motor_command cmd = {0};
 	cmd.magic = fn_le32(0x06022009);
 	cmd.tag = fn_le32(tag_seq++);
 	cmd.arg1 = fn_le32(0x68); // 104.  Incidentally, the number of bytes that we expect in the reply.
@@ -202,7 +202,7 @@ int freenect_set_tilt_degs_alt(freenect_device *dev, int tilt_degrees)
 		return -1;
 	}
 
-	fn_alt_motor_command cmd;
+	fn_alt_motor_command cmd = {0};
 	cmd.magic = fn_le32(0x06022009);
 	cmd.tag = fn_le32(tag_seq++);
 	cmd.arg1 = fn_le32(0);
@@ -269,7 +269,7 @@ FN_INTERNAL int fnusb_set_led_alt(libusb_device_handle * dev, freenect_context *
 			state = LED_GREEN;
 	}
     
-	fn_alt_motor_command cmd;
+	fn_alt_motor_command cmd = {0};
 	cmd.magic = fn_le32(0x06022009);
 	cmd.tag = fn_le32(tag_seq++);
 	cmd.arg1 = fn_le32(0);

@@ -241,7 +241,7 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 		FN_ERROR("send_cmd: Bad tag %04x != %04x\n", rhdr->tag, chdr->tag);
 		return -1;
 	}
-	if (fn_le16(rhdr->len) != (actual_len/2)) {
+	if ((actual_len & 1) || fn_le16(rhdr->len) != (actual_len/2)) {
 		FN_ERROR("send_cmd: Bad len %04x != %04x\n", fn_le16(rhdr->len), (int)(actual_len/2));
 		return -1;
 	}
@@ -263,7 +263,7 @@ FN_INTERNAL uint16_t read_register(freenect_device *dev, uint16_t reg)
 {
 	freenect_context *ctx = dev->parent;
 
-	uint16_t reply[2];
+	uint16_t reply[2] = {0};
 	uint16_t cmd = fn_le16(reg);
 
 	int res = send_cmd(dev, 0x02, &cmd, 2, reply, 4);
@@ -272,8 +272,10 @@ FN_INTERNAL uint16_t read_register(freenect_device *dev, uint16_t reg)
 		FN_ERROR("read_register: send_cmd() failed: %d\n", res);
 		return UINT16_MAX;
 	}
-	if (res != 4)
-		FN_WARNING("read_register: send_cmd() returned %d [%04x %04x], 0000 expected\n", res, reply[0], reply[1]);
+	if (res < 4) {
+		FN_WARNING("read_register: short reply (%d)\n", res);
+		return UINT16_MAX;
+	}
 
 	FN_DEBUG("read_register: 0x%04x => 0x%04x\n", reg, reply[1]);
 	return reply[1];
@@ -282,7 +284,7 @@ FN_INTERNAL uint16_t read_register(freenect_device *dev, uint16_t reg)
 FN_INTERNAL int write_register(freenect_device *dev, uint16_t reg, uint16_t data)
 {
 	freenect_context *ctx = dev->parent;
-	uint16_t reply[2];
+	uint16_t reply[2] = {0};
 	uint16_t cmd[2];
 
 	cmd[0] = fn_le16(reg);
@@ -295,8 +297,9 @@ FN_INTERNAL int write_register(freenect_device *dev, uint16_t reg, uint16_t data
 		FN_ERROR("write_register: send_cmd() returned %d\n", res);
 		return res;
 	}
+	if (res < 2) return -1;
 	if (res != 2)
-		FN_WARNING("write_register: send_cmd() returned %d [%04x %04x], 0000 expected\n", res, reply[0], reply[1]);
+		FN_WARNING("write_register: unexpected reply length %d\n", res);
 
 	return 0;
 }
@@ -313,7 +316,7 @@ FN_INTERNAL uint16_t read_cmos_register(freenect_device *dev, uint16_t reg)
 	cmdbuf[2] = 0;
 
 	int res = send_cmd(dev, 0x95, cmdbuf, 6, replybuf, 6);
-	if (res < 0)
+	if (res < 6)
 	{
 		FN_ERROR("read_cmos_register: send_cmd() returned %d\n", res);
 		return UINT16_MAX;

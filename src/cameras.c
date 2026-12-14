@@ -1291,7 +1291,9 @@ FN_INTERNAL int freenect_camera_init(freenect_device *dev)
 		return res;
 	}
 	res = freenect_set_video_mode(dev, freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, FREENECT_VIDEO_RGB));
+	if (res < 0) return res;
 	res = freenect_set_depth_mode(dev, freenect_find_depth_mode(FREENECT_RESOLUTION_MEDIUM, FREENECT_DEPTH_11BIT));
+	if (res < 0) return res;
 	res = freenect_fetch_reg_const_shift(dev);
 	if (res < 0) {
 		FN_ERROR("freenect_camera_init(): Failed to fetch const shift for device\n");
