@@ -80,49 +80,6 @@ static int get_reply(fnusb_dev* dev) {
 	return res;
 }
 
-static int check_version_string(fnusb_dev* dev) {
-	freenect_context* ctx = dev->parent->parent;
-	bootloader_command bootcmd;
-	memset(&bootcmd, 0, sizeof(bootcmd));
-	bootcmd.magic = fn_le32(0x06022009);
-	bootcmd.tag   = fn_le32(dev->parent->audio_tag);
-	bootcmd.bytes = fn_le32(0x60);
-	bootcmd.cmd   = fn_le32(0);
-	bootcmd.addr  = fn_le32(0x15);
-	unsigned char buffer[512];
-	int res;
-	int transferred;
-
-	FN_INFO("check_version_string(): About to send: ");
-	dump_bl_cmd(ctx, bootcmd);
-
-	// Send "get version string" command
-	res = fnusb_bulk(dev, 1, (unsigned char*)&bootcmd, sizeof(bootcmd), &transferred);
-	if(res != 0 || transferred != sizeof(bootcmd)) {
-		FN_ERROR("Error: res: %d\ttransferred: %d (expected %d)\n",res, transferred, (int)sizeof(bootcmd));
-		return -1;
-	}
-
-	// Read version string reply
-	res = fnusb_bulk(dev, 0x81, buffer, 512, &transferred);
-	if(res != 0 ) {
-		FN_ERROR("Error reading version string: %d\ttransferred: %d (expected %d)\n", res, transferred, 0x60);
-		return res;
-	}
-	FN_INFO("Read version string: ");
-	int i;
-	for(i = 0; i < transferred; ++i) {
-		FN_INFO("%02X ", buffer[i]);
-	}
-	FN_INFO("\n");
-
-	// Read status code reply
-	res = get_reply(dev);
-	dev->parent->audio_tag++;
-	return res;
-}
-
-
 FN_INTERNAL int upload_firmware(fnusb_dev* dev, char * filename) {
     freenect_context* ctx = dev->parent->parent;
 	/* Search for firmware file (audios.bin) in the following places:
@@ -330,8 +287,8 @@ FN_INTERNAL int upload_firmware_from_memory(fnusb_dev* dev, unsigned char * fw_f
 		dev->parent->audio_tag++;
 	} while (read > 0);
 
-	if (total_bytes_sent != fwheader.size) {
-		FN_ERROR("upload_firmware: firmware image declared %d bytes, but file only contained %d bytes\n", fwheader.size, total_bytes_sent);
+	if ((uint32_t)total_bytes_sent != fwheader.size) {
+		FN_ERROR("upload_firmware: firmware image declared %u bytes, but file only contained %d bytes\n", fwheader.size, total_bytes_sent);
 		return -1;
 	}
 

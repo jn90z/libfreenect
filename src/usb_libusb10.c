@@ -646,7 +646,7 @@ FN_INTERNAL int fnusb_open_subdevices(freenect_device *dev, int index)
 							continue;
 						}
 						// Compare to expected serial
-						if (r == strlen(audio_serial) && strcmp((char*)string_desc, audio_serial) == 0)
+						if ((size_t)r == strlen(audio_serial) && strcmp((char*)string_desc, audio_serial) == 0)
 						{
 							// We found it!
 							r = libusb_claim_interface(new_dev_handle, 0);

@@ -18,8 +18,8 @@ jobs:
       CXX: ${{ matrix.cxx }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev clang
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev clang clang-tidy cppcheck
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DFREENECT_STRICT_WARNINGS=ON -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
       - run: |
           set -o pipefail
           cmake --build build --parallel 2 2>&1 | tee driver-build.log
@@ -32,3 +32,21 @@ jobs:
             build/compile_commands.json
       - run: python3 tests/driver_fault_test.py
       - run: python3 tests/driver_protocol_test.py
+  static-analysis:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev clang-tidy cppcheck
+      - run: cmake -S . -B build-analysis -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
+      - name: Collect static analysis baseline
+        run: |
+          set -o pipefail
+          clang-tidy -p build-analysis -checks='-*,clang-analyzer-*' src/*.c 2>&1 | tee clang-tidy.log
+          cppcheck --project=build-analysis/compile_commands.json --enable=warning,performance,portability --inline-suppr 2>&1 | tee cppcheck.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-static-analysis
+          path: |
+            clang-tidy.log
+            cppcheck.log
