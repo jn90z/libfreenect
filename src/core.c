@@ -41,6 +41,7 @@ FREENECTAPI int freenect_init(freenect_context **ctx, freenect_usb_context *usb_
 {
 	int res;
 
+	if (!ctx) return -1;
 	*ctx = (freenect_context*)malloc(sizeof(freenect_context));
 	if (*ctx == NULL)
 		return -1;

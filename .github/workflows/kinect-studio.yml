@@ -1,7 +1,7 @@
 name: Kinect Studio build
 on:
   push:
-    branches: [feature/kinect-studio, feature/studio-driver-integration, master]
+    branches: [feature/kinect-studio, feature/studio-driver-integration, feature/driver-modernization, master]
   pull_request:
   workflow_dispatch:
 concurrency:

@@ -197,7 +197,7 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 	cam_hdr *chdr = (cam_hdr*)obuf;
 	cam_hdr *rhdr = (cam_hdr*)ibuf;
 
-	if (cmd_len & 1 || cmd_len > (0x400 - sizeof(*chdr))) {
+	if ((cmd_len & 1) || cmd_len > (0x400 - sizeof(*chdr)) || (cmd_len && !cmdbuf) || reply_len < 0 || (reply_len && !replybuf)) {
 		FN_ERROR("send_cmd: Invalid command length (0x%x)\n", cmd_len);
 		return -1;
 	}
@@ -208,13 +208,13 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 	chdr->tag = fn_le16(dev->cam_tag);
 	chdr->len = fn_le16(cmd_len / 2);
 
-	memcpy(obuf+sizeof(*chdr), cmdbuf, cmd_len);
+	if (cmd_len) memcpy(obuf+sizeof(*chdr), cmdbuf, cmd_len);
 
 	res = fnusb_control(&dev->usb_cam, 0x40, 0, 0, 0, obuf, cmd_len + sizeof(*chdr));
 	FN_SPEW("send_cmd: cmd=%04x tag=%04x len=%04x: %d\n", cmd, dev->cam_tag, cmd_len, res);
-	if (res < 0) {
+	if (res < 0 || (unsigned int)res != cmd_len + sizeof(*chdr)) {
 		FN_ERROR("send_cmd: Output control transfer failed (%d)\n", res);
-		return res;
+		return res < 0 ? res : -1;
 	}
 
 	do {
@@ -224,8 +224,8 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 	} while ((actual_len == 0) || (actual_len == 0x200));
 	FN_SPEW("Control reply: %d\n", res);
 	if (actual_len < (int)sizeof(*rhdr)) {
-		FN_ERROR("send_cmd: Input control transfer failed (%d)\n", res);
-		return res;
+		FN_ERROR("send_cmd: Input control transfer failed (%d)\n", actual_len);
+		return actual_len < 0 ? actual_len : -1;
 	}
 	actual_len -= sizeof(*rhdr);
 
@@ -248,9 +248,9 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 
 	if (actual_len > reply_len) {
 		FN_WARNING("send_cmd: Data buffer is %d bytes long, but got %d bytes\n", reply_len, actual_len);
-		memcpy(replybuf, ibuf+sizeof(*rhdr), reply_len);
+		if (reply_len) memcpy(replybuf, ibuf+sizeof(*rhdr), reply_len);
 	} else {
-		memcpy(replybuf, ibuf+sizeof(*rhdr), actual_len);
+		if (actual_len) memcpy(replybuf, ibuf+sizeof(*rhdr), actual_len);
 	}
 
 	dev->cam_tag++;

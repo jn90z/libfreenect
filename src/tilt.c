@@ -67,6 +67,7 @@ int get_reply(libusb_device_handle* dev, freenect_context *ctx){
 		FN_ERROR("get_reply(): libusb_bulk_transfer failed: %s (transferred = %d)\n", libusb_error_name(res), transferred);
 	} else if (transferred != 12) {
 		FN_ERROR("get_reply(): weird - got %d bytes (expected 12)\n", transferred);
+		res = -1;
 	} else {
 		fn_alt_motor_reply reply;
 		memcpy(&reply, buffer, sizeof(reply));
@@ -125,9 +126,9 @@ int update_tilt_state_alt(freenect_device *dev)
 	}
     
 	res = libusb_bulk_transfer(dev->usb_audio.dev, 0x81, buffer, 256, &transferred, 250); // 104 bytes
-	if (res != 0)
+	if (res != 0 || transferred < 32)
 	{
-		return res;
+		return res ? res : -1;
 	}
 
 	struct {

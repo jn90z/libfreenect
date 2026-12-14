@@ -1,7 +1,7 @@
 name: Driver hardening checks
 on:
   push:
-    branches: [feature/driver-hardening, feature/studio-driver-integration]
+    branches: [feature/driver-hardening, feature/studio-driver-integration, feature/driver-modernization, master]
   pull_request:
   workflow_dispatch:
 jobs:

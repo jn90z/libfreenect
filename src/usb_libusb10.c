@@ -241,9 +241,22 @@ FN_INTERNAL int fnusb_list_device_attributes(freenect_context *ctx, struct freen
 
 			// Add item to linked list.
 			struct freenect_device_attributes* current_attr = (struct freenect_device_attributes*)malloc(sizeof(struct freenect_device_attributes));
+			if (!current_attr) {
+				freenect_free_device_attributes(*attribute_list);
+				*attribute_list = NULL;
+				libusb_free_device_list(devs, 1);
+				return LIBUSB_ERROR_NO_MEM;
+			}
 			memset(current_attr, 0, sizeof(*current_attr));
 
 			current_attr->camera_serial = strdup((char*)serial);
+			if (!current_attr->camera_serial) {
+				free(current_attr);
+				freenect_free_device_attributes(*attribute_list);
+				*attribute_list = NULL;
+				libusb_free_device_list(devs, 1);
+				return LIBUSB_ERROR_NO_MEM;
+			}
 			*next_attr = current_attr;
 			next_attr = &(current_attr->next);
 			num_cams++;

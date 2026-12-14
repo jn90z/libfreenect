@@ -90,6 +90,10 @@ static void iso_in_callback(freenect_device *dev, uint8_t *pkt, int len) {
 			FN_ERROR("audio: invalid magic in iso IN packet: %08X\n", block->magic);
 			return;
 		}
+		if (block->channel < 1 || block->channel > 9) {
+			FN_ERROR("audio: invalid channel in iso IN packet: %d\n", block->channel);
+			return;
+		}
 		if (block->window != dev->audio.in_window) {
 			FN_SPEW("audio: IN window changed: was %04X now %04X\n", dev->audio.in_window, block->window);
 			if (dev->audio_in_cb) {

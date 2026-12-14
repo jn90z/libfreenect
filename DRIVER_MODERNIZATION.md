@@ -1,0 +1,23 @@
+# Driver modernization audit — first source pass
+
+Baseline: ff2b5f9 (working Studio master). Original upstream preserved in archive/original-libfreenect. No public API changes intended. Static findings below are not hardware reproductions.
+
+| ID | Priority | Source | Finding | Status / verification |
+| --- | --- | --- | --- | --- |
+| M01 | Critical | audio.c iso_in_callback | Unvalidated channel indexes last_seen_window[channel-1], including zero and out-of-range values | Guard before callback/state changes; malformed packet tests needed |
+| M02 | High | usb_libusb10.c enumeration | Unchecked malloc and strdup | Free partial list and return allocation error; fault injection needed |
+| M03 | High | loader.c firmware search | Fixed-size sprintf and unchecked path allocations | Bound filename and check allocations; path tests needed |
+| M04 | High | loader.c file upload | Unchecked seek/read/allocation, leaked file buffer and file handle | Validate size/read and release ownership; fixture tests needed |
+| M05 | High | loader.c memory upload | Null/oversized/truncated image and address arithmetic | Reject before USB writes; mock firmware tests needed |
+| M06 | High | loader.c / tilt.c reply | Successful transport with short reply incorrectly returns success; alternate tilt parses short data | Reject short reply; protocol fixtures needed |
+| M07 | High | flags.c send_cmd | Short output/input transfer treated as success; negative reply length/null buffer | Validate lengths and pointers; mock control tests needed |
+| M08 | High | flags.c / USB control | Unbounded retry loop and libusb control timeout zero | Deferred: characterize device timing before bounding |
+| M09 | High | cameras.c stream_process | Partial packets/loss may retain stale data; review alignment, packet counter and callback bounds | Deferred: synthetic packet replay and fuzzing |
+| M10 | High | loader.c | Firmware acknowledgement status and page replies not consistently propagated; CEMD binary mode/cleanup | Deferred: protocol and hardware characterization |
+| M11 | Medium | tilt.c | Process-global motor tags, endian conversion and multi-device behavior | Deferred: device-specific state design |
+| M12 | Medium | audio.c | Output callback branch unimplemented; missing channel data can be stale | Deferred: clarify API contract and audio fixtures |
+| M13 | High | CMake | Legacy flags override configuration and GCC options passed to MSVC | Deferred: target-based compiler policy and wrapper matrix |
+| M14 | High | public headers/platform/wrappers | ABI, C/Python compatibility, Windows and ARM64 | Deferred: exported symbols and platform matrix |
+| M15 | High | registration.c | Review all mapping bounds, invalid depths and calibration fixtures | Deferred: differential testing against Studio and upstream |
+
+First-pass edits intentionally avoid changing camera packet layout, transfer timing, motor tags or firmware acknowledgement policy. Existing Linux, Windows Studio and driver CI enabled for the modernization branch. Previous master remains unchanged. Hardware validation, full module review and dedicated new regression tests are still required.
