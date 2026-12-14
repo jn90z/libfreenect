@@ -21,6 +21,7 @@ pre = r'''
 #include <errno.h>
 #include <string.h>
 #include <stdio.h>
+#define LIBUSB_ERROR_TIMEOUT -7
 #define FN_INTERNAL
 #define FN_ERROR(...) ((void)0)
 #define FN_INFO(...) ((void)0)
@@ -55,6 +56,8 @@ static int fnusb_control(fnusb_dev *d,int type,int req,int val,int index,uint8_t
     if(type==0x40){memcpy(&sent,buf,sizeof(sent));return control_mode==1?len-1:len;}
     if(control_mode==2)return -7;
     if(control_mode==3)return 4;
+    if(control_mode==6)return 0;
+    if(control_mode==7)return 0x200;
     sent.magic[0]=0x52;sent.magic[1]=0x42;sent.len=1;
     if(control_mode==4){memcpy(buf,&sent,sizeof(sent));return 11;}
     if(control_mode==5){sent.len=0;memcpy(buf,&sent,sizeof(sent));return 8;}
@@ -79,6 +82,7 @@ int main(void){
     assert(send_cmd(&d,1,&cmd,2,&reply,-1)<0);
     assert(control_calls==0);
     for(int i=1;i<=4;i++){control_mode=i;assert(send_cmd(&d,1,&cmd,2,&reply,2)<0);assert(d.cam_tag==0);}
+    for(int mode=6;mode<=7;mode++){int before=control_calls;control_mode=mode;assert(send_cmd(&d,1,&cmd,2,&reply,2)==LIBUSB_ERROR_TIMEOUT);assert(control_calls-before==101&&d.cam_tag==0);}
     control_mode=0;assert(send_cmd(&d,1,&cmd,2,&reply,2)==2);assert(reply==0x1234&&d.cam_tag==1);
     control_mode=0;assert(read_register(&d,1)==UINT16_MAX);assert(read_cmos_register(&d,1)==UINT16_MAX);
     control_mode=5;assert(write_register(&d,1,2)<0);

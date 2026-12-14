@@ -947,12 +947,15 @@ FN_INTERNAL int fnusb_stop_iso(fnusb_dev *dev, fnusb_isoc_stream *strm)
 
 FN_INTERNAL int fnusb_control(fnusb_dev *dev, uint8_t bmRequestType, uint8_t bRequest, uint16_t wValue, uint16_t wIndex, uint8_t *data, uint16_t wLength)
 {
-	return libusb_control_transfer(dev->dev, bmRequestType, bRequest, wValue, wIndex, data, wLength, 0);
+	if (!dev || !dev->dev) return LIBUSB_ERROR_NO_DEVICE;
+	return libusb_control_transfer(dev->dev, bmRequestType, bRequest, wValue, wIndex, data, wLength, 1000);
 }
 
 FN_INTERNAL int fnusb_bulk(fnusb_dev *dev, uint8_t endpoint, uint8_t *data, int len, int *transferred) {
+	if (!transferred) return LIBUSB_ERROR_INVALID_PARAM;
 	*transferred = 0;
-	return libusb_bulk_transfer(dev->dev, endpoint, data, len, transferred, 0);
+	if (!dev || !dev->dev) return LIBUSB_ERROR_NO_DEVICE;
+	return libusb_bulk_transfer(dev->dev, endpoint, data, len, transferred, 5000);
 }
 
 FN_INTERNAL int fnusb_num_interfaces(fnusb_dev *dev) {

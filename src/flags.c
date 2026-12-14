@@ -217,11 +217,18 @@ FN_INTERNAL int send_cmd(freenect_device *dev, uint16_t cmd, void *cmdbuf, unsig
 		return res < 0 ? res : -1;
 	}
 
+	/* Bound the legacy busy-reply polling loop without resending commands. */
+	unsigned int attempts = 0;
 	do {
 		actual_len = fnusb_control(&dev->usb_cam, 0xc0, 0, 0, 0, ibuf, 0x200);
 		FN_FLOOD("send_cmd: actual length = %d\n", actual_len);
-		usleep(1);
-	} while ((actual_len == 0) || (actual_len == 0x200));
+		if (actual_len != 0 && actual_len != 0x200) break;
+		if (++attempts >= 100) {
+			FN_ERROR("send_cmd: camera reply polling exhausted\n");
+			return LIBUSB_ERROR_TIMEOUT;
+		}
+		usleep(1000);
+	} while (1);
 	FN_SPEW("Control reply: %d\n", res);
 	if (actual_len < (int)sizeof(*rhdr)) {
 		FN_ERROR("send_cmd: Input control transfer failed (%d)\n", actual_len);
