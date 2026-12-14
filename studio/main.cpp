@@ -78,6 +78,7 @@ int main(int argc,char** argv) {
         }
         acquisition.stop();
         recorder.stop();
+        if(!acquisition.error().empty()) throw std::runtime_error(acquisition.error());
         if(!recorder.error().empty()) throw std::runtime_error(recorder.error());
         return 0;
     } catch(const std::exception& e) { std::cerr<<"Kinect Studio: "<<e.what()<<'\n'; return 1; }

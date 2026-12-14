@@ -4,6 +4,7 @@
 #include <libfreenect_registration.h>
 #include <algorithm>
 #include <exception>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -31,20 +32,38 @@ struct KinectDevice {
     }
     uint32_t depthTime = 0, rgbTime = 0;
     int tilt = 0;
-    ~KinectDevice() {
-        if (dev) {
-            if (videoRunning) freenect_stop_video(dev);
-            if (depthRunning) freenect_stop_depth(dev);
-            freenect_close_device(dev);
+    int close() noexcept {
+        // Detach application callbacks before attempting any shutdown.
+        // Failed close retains driver ownership and can be retried safely.
+        if(dev){
+            freenect_set_depth_callback(dev,nullptr);
+            freenect_set_video_callback(dev,nullptr);
+            freenect_set_user(dev,nullptr);
+            int res=freenect_close_device(dev);
+            if(res<0)return res;
+            dev=nullptr;
         }
-        if (ctx) freenect_shutdown(ctx);
+        if(ctx){
+            int res=freenect_shutdown(ctx);
+            if(res<0)return res;
+            ctx=nullptr;
+        }
+        return 0;
+    }
+    ~KinectDevice() {
+        // No further event processing after an unrecoverable shutdown.
+        // Keep driver-owned allocations intact rather than free active transfers.
+        if(close()<0 && close()<0){
+            std::cerr<<"USB shutdown failed after retry; driver resources retained until process exit\\n";
+            std::terminate();
+        }
     }
     static void check(int result, const char* message) {
         if (result < 0) throw std::runtime_error(message);
     }
     static void depthCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
-        if(s->callbackError)return;
+        if(!s||s->callbackError)return;
         try {
         auto slot=s->depthPool.acquire(480,640,CV_16UC1);
         if(!slot){++s->poolDrops;return;}
@@ -54,7 +73,7 @@ struct KinectDevice {
     }
     static void videoCallback(freenect_device* d, void* data, uint32_t ts) {
         auto* s = static_cast<KinectDevice*>(freenect_get_user(d));
-        if(s->callbackError)return;
+        if(!s||s->callbackError)return;
         try {
         auto slot=s->videoPool.acquire(s->infrared?488:480,640,s->infrared?CV_8UC1:CV_8UC3);
         if(!slot){++s->poolDrops;return;}
@@ -147,6 +166,7 @@ void Acquisition::run(int index,bool motor,uint32_t maxSkew){
             {std::lock_guard<std::mutex> lock(mutex_);
              latest_={d.depth,d.rgb,d.ir,d.depthFrames,d.videoFrames,d.depthTime,d.rgbTime,d.infrared,calibration,d.poolDrops,d.pairer.discarded()};}
         }
+        if(d.close()<0)throw std::runtime_error("USB shutdown failed; retrying during cleanup");
     } catch(const std::exception& e){std::lock_guard<std::mutex> lock(mutex_);error_=e.what();}
     stopping_=true;
 }

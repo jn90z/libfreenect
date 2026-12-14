@@ -148,22 +148,26 @@ void freenect_set_audio_out_callback(freenect_device *dev, freenect_audio_out_cb
 
 int freenect_start_audio(freenect_device* dev) {
 	freenect_context *ctx = dev->parent;
-	int res;
+	int res = -1;
+	int i;
 
 	if (dev->audio.running)
 		return -1;
 
 	// Allocate buffers
 	dev->audio.audio_out_ring = (freenect_sample_51*)malloc(256 * sizeof(freenect_sample_51));
+	if (!dev->audio.audio_out_ring) goto fail_buffers;
 	memset(dev->audio.audio_out_ring, 0, 256 * sizeof(freenect_sample_51));
 	dev->audio.cancelled_buffer = (int16_t*)malloc(256*sizeof(int16_t));
+	if (!dev->audio.cancelled_buffer) goto fail_buffers;
 	memset(dev->audio.cancelled_buffer, 0, 256*sizeof(int16_t));
-	int i;
 	for(i = 0; i < 4; i++) {
 		dev->audio.mic_buffer[i] = (int32_t*)malloc(256*sizeof(int32_t));
+		if (!dev->audio.mic_buffer[i]) goto fail_buffers;
 		memset(dev->audio.mic_buffer[i], 0, 256*sizeof(int32_t));
 	}
 	dev->audio.in_unknown = malloc(48); // amount of data in small transfer
+	if (!dev->audio.in_unknown) goto fail_buffers;
 
 	// Set initial parameter values
 	dev->audio.ring_reader_idx = 0;
@@ -183,16 +187,34 @@ int freenect_start_audio(freenect_device* dev) {
 	res = fnusb_start_iso(&dev->usb_audio, &dev->audio_in_isoc, iso_in_callback, 0x82, NUM_XFERS, PKTS_PER_XFER, 524);
 	if (res < 0) {
 		FN_ERROR("audio: failed to start isochronous IN stream: %d\n", res);
-		return res;
+		goto fail_buffers;
 	}
 	res = fnusb_start_iso(&dev->usb_audio, &dev->audio_out_isoc, iso_out_callback, 0x02, NUM_XFERS, PKTS_PER_XFER, 76);
 	if (res < 0) {
 		FN_ERROR("audio: failed to start isochronous OUT stream: %d\n", res);
-		return res;
+		int stop_res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
+		if (stop_res < 0) {
+			dev->audio.running = 1; /* Pending IN transfers still own buffers. */
+			return stop_res;
+		}
+		goto fail_buffers;
 	}
 
 	dev->audio.running = 1;
 	return 0;
+
+fail_buffers:
+	free(dev->audio.audio_out_ring);
+	free(dev->audio.cancelled_buffer);
+	free(dev->audio.in_unknown);
+	dev->audio.audio_out_ring = NULL;
+	dev->audio.cancelled_buffer = NULL;
+	dev->audio.in_unknown = NULL;
+	for (i = 0; i < 4; i++) {
+		free(dev->audio.mic_buffer[i]);
+		dev->audio.mic_buffer[i] = NULL;
+	}
+	return res;
 }
 
 int freenect_stop_audio(freenect_device* dev) {
@@ -205,7 +227,6 @@ int freenect_stop_audio(freenect_device* dev) {
 
 	// Stop isochronous transfers
 	// Note: I'm not sure how to make this work if there's partial failure.
-	dev->audio.running = 0;
 	res = fnusb_stop_iso(&dev->usb_audio, &dev->audio_in_isoc);
 	if (res < 0) {
 		FN_ERROR("audio: failed to stop isochronous IN stream: %d\n", res);
@@ -217,6 +238,7 @@ int freenect_stop_audio(freenect_device* dev) {
 		return res;
 	}
 
+	dev->audio.running = 0;
 	// Free buffers
 	if (dev->audio.audio_out_ring)
 		free(dev->audio.audio_out_ring);

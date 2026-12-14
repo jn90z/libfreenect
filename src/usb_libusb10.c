@@ -26,6 +26,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 #include <libusb.h>
@@ -822,13 +824,26 @@ FN_INTERNAL int fnusb_start_iso(fnusb_dev *dev, fnusb_isoc_stream *strm, fnusb_i
 {
 	freenect_context *ctx = dev->parent->parent;
 
+	if (xfers <= 0 || pkts <= 0 || len <= 0 || pkts > INT_MAX / len ||
+	    (size_t)xfers > SIZE_MAX / ((size_t)pkts * len) ||
+	    (size_t)xfers > SIZE_MAX / sizeof(*strm->xfers))
+		return LIBUSB_ERROR_INVALID_PARAM;
+
 	strm->parent = dev;
 	strm->cb = cb;
 	strm->num_xfers = xfers;
 	strm->pkts = pkts;
 	strm->len = len;
-	strm->buffer = (uint8_t*)malloc(xfers * pkts * len);
-	strm->xfers = (struct libusb_transfer**)malloc(sizeof(struct libusb_transfer*) * xfers);
+	strm->buffer = (uint8_t*)malloc((size_t)xfers * pkts * len);
+	strm->xfers = (struct libusb_transfer**)calloc((size_t)xfers, sizeof(*strm->xfers));
+	if (!strm->buffer || !strm->xfers) {
+		free(strm->buffer);
+		free(strm->xfers);
+		strm->buffer = NULL;
+		strm->xfers = NULL;
+		strm->num_xfers = 0;
+		return LIBUSB_ERROR_NO_MEM;
+	}
 	strm->dead = 0;
 	strm->dead_xfers = 0;
 
@@ -855,12 +870,22 @@ FN_INTERNAL int fnusb_start_iso(fnusb_dev *dev, fnusb_isoc_stream *strm, fnusb_i
 			{
 				FN_WARNING("Failed to submit isochronous transfer %d: %s\n", i, libusb_error_name(ret));
 				strm->dead_xfers++;
+				libusb_free_transfer(strm->xfers[i]);
+				strm->xfers[i] = NULL;
 			}
 		}
 
 		bufp += pkts*len;
 	}
 
+	if (strm->dead_xfers == strm->num_xfers) {
+		free(strm->buffer);
+		free(strm->xfers);
+		strm->buffer = NULL;
+		strm->xfers = NULL;
+		strm->num_xfers = 0;
+		return LIBUSB_ERROR_IO;
+	}
 	return 0;
 }
 
@@ -871,23 +896,36 @@ FN_INTERNAL int fnusb_stop_iso(fnusb_dev *dev, fnusb_isoc_stream *strm)
 
 	FN_FLOOD("fnusb_stop_iso() called\n");
 
+	if (!strm->xfers) return 0;
 	strm->dead = 1;
 
 	for (i=0; i<strm->num_xfers; i++)
-		libusb_cancel_transfer(strm->xfers[i]);
+		if (strm->xfers[i])
+			libusb_cancel_transfer(strm->xfers[i]);
 	FN_FLOOD("fnusb_stop_iso() cancelled all transfers\n");
 
+	/* Never release transfer storage until every submitted transfer has
+	 * completed. On failure, keep the stream intact for a subsequent stop. */
+	int attempts = 0;
 	while (strm->dead_xfers < strm->num_xfers) {
-		FN_FLOOD("fnusb_stop_iso() dead = %d\tnum = %d\n", strm->dead_xfers, strm->num_xfers);
-		libusb_handle_events(ctx->usb.ctx);
+		struct timeval timeout = {0, 100000};
+		int res = libusb_handle_events_timeout(ctx->usb.ctx, &timeout);
+		if (res < 0 && res != LIBUSB_ERROR_INTERRUPTED)
+			return res;
+		if (++attempts >= 50 && strm->dead_xfers < strm->num_xfers)
+			return LIBUSB_ERROR_TIMEOUT;
 	}
 
 	for (i=0; i<strm->num_xfers; i++)
-		libusb_free_transfer(strm->xfers[i]);
+		if (strm->xfers[i])
+			libusb_free_transfer(strm->xfers[i]);
 	FN_FLOOD("fnusb_stop_iso() freed all transfers\n");
 
 	free(strm->buffer);
 	free(strm->xfers);
+	strm->buffer = NULL;
+	strm->xfers = NULL;
+	strm->num_xfers = 0;
 
 	FN_FLOOD("fnusb_stop_iso() freed buffers and stream\n");
 	FN_FLOOD("fnusb_stop_iso() done\n");

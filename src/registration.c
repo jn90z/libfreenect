@@ -284,10 +284,15 @@ static void freenect_create_dxdy_tables(double* reg_x_table, double* reg_y_table
 	}
 }
 
-static void freenect_init_registration_table(int32_t (*registration_table)[2], freenect_reg_info* reg_info) {
+static int freenect_init_registration_table(int32_t (*registration_table)[2], freenect_reg_info* reg_info) {
 
 	double* regtable_dx = (double*)malloc(DEPTH_X_RES*DEPTH_Y_RES*sizeof(double));
 	double* regtable_dy = (double*)malloc(DEPTH_X_RES*DEPTH_Y_RES*sizeof(double));
+	if (!regtable_dx || !regtable_dy) {
+		free(regtable_dx);
+		free(regtable_dy);
+		return -1;
+	}
 	memset(regtable_dx, 0, DEPTH_X_RES*DEPTH_Y_RES * sizeof(double));
 	memset(regtable_dy, 0, DEPTH_X_RES*DEPTH_Y_RES * sizeof(double));
 	int32_t x,y,index = 0;
@@ -309,6 +314,7 @@ static void freenect_init_registration_table(int32_t (*registration_table)[2], f
 	}
 	free(regtable_dx);
 	free(regtable_dy);
+	return 0;
 }
 
 // These are just constants.
@@ -326,7 +332,7 @@ static uint16_t freenect_raw_to_mm(uint16_t raw, freenect_registration* reg)
 }
 
 /// Compute registration tables.
-static void complete_tables(freenect_registration* reg) {
+static int complete_tables(freenect_registration* reg) {
 	uint16_t i;
 	for (i = 0; i < DEPTH_MAX_RAW_VALUE; i++)
 		reg->raw_to_mm_shift[i] = freenect_raw_to_mm( i, reg);
@@ -334,7 +340,7 @@ static void complete_tables(freenect_registration* reg) {
 
 	freenect_init_depth_to_rgb( reg->depth_to_rgb_shift, &(reg->zero_plane_info) );
 
-	freenect_init_registration_table( reg->registration_table, &(reg->reg_info) );
+	return freenect_init_registration_table( reg->registration_table, &(reg->reg_info) );
 }
 
 /// camera -> world coordinate helper function
@@ -359,6 +365,12 @@ void freenect_map_rgb_to_depth(freenect_device* dev, uint16_t* depth_mm, uint8_t
 	int x,y;
 	int* map = (int*)malloc(DEPTH_Y_RES*DEPTH_X_RES* sizeof(int));
 	unsigned short* zBuffer = (unsigned short*)malloc(DEPTH_Y_RES*DEPTH_X_RES* sizeof(unsigned short));
+	if (!map || !zBuffer || !dev->registration.registration_table || !dev->registration.depth_to_rgb_shift) {
+		free(map);
+		free(zBuffer);
+		memset(rgb_registered, 0, DEPTH_X_RES * DEPTH_Y_RES * 3);
+		return;
+	}
 	memset(zBuffer, DEPTH_NO_MM_VALUE, DEPTH_X_RES*DEPTH_Y_RES * sizeof(unsigned short));
 
 	for (y = 0; y < DEPTH_Y_RES; y++) for (x = 0; x < DEPTH_X_RES; x++) {
@@ -369,7 +381,7 @@ void freenect_map_rgb_to_depth(freenect_device* dev, uint16_t* depth_mm, uint8_t
 
 		int wz = depth_mm[index];
 
-		if (wz == DEPTH_NO_MM_VALUE) {
+		if (wz == DEPTH_NO_MM_VALUE || wz >= DEPTH_MAX_METRIC_VALUE) {
 			continue;
 		}
 
@@ -377,7 +389,7 @@ void freenect_map_rgb_to_depth(freenect_device* dev, uint16_t* depth_mm, uint8_t
 		cx = (dev->registration.registration_table[index][0] + dev->registration.depth_to_rgb_shift[wz]) / REG_X_VAL_SCALE;
 		cy =  dev->registration.registration_table[index][1] - target_offset;
 
-		if (cx >= DEPTH_X_RES) continue;
+		if (cx >= DEPTH_X_RES || cy >= DEPTH_Y_RES) continue;
 
 		cindex = cy*DEPTH_X_RES+cx;
 		map[index] = cindex;
@@ -435,8 +447,10 @@ FN_INTERNAL int freenect_init_registration(freenect_device* dev)
 	reg->registration_table = (int32_t (*)[2])malloc( sizeof( int32_t) * DEPTH_X_RES * DEPTH_Y_RES * 2 );
 
 	// Fill tables.
-	complete_tables(reg);
-
+	if (!reg->raw_to_mm_shift || !reg->depth_to_rgb_shift || !reg->registration_table || complete_tables(reg) < 0) {
+		freenect_destroy_registration(reg);
+		return -1;
+	}
 	return 0;
 }
 
@@ -450,7 +464,8 @@ freenect_registration freenect_copy_registration(freenect_device* dev)
 	retval.raw_to_mm_shift    = (uint16_t*)malloc( sizeof(uint16_t) * DEPTH_MAX_RAW_VALUE );
 	retval.depth_to_rgb_shift = (int32_t*)malloc( sizeof( int32_t) * DEPTH_MAX_METRIC_VALUE );
 	retval.registration_table = (int32_t (*)[2])malloc( sizeof( int32_t) * DEPTH_X_RES * DEPTH_Y_RES * 2 );
-	complete_tables(&retval);
+	if (!retval.raw_to_mm_shift || !retval.depth_to_rgb_shift || !retval.registration_table || complete_tables(&retval) < 0)
+		freenect_destroy_registration(&retval);
 	return retval;
 }
 

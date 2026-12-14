@@ -61,7 +61,8 @@ FREENECTAPI int freenect_shutdown(freenect_context *ctx)
 {
 	while (ctx->first) {
 		FN_NOTICE("Device %p open during shutdown, closing...\n", ctx->first);
-		freenect_close_device(ctx->first);
+		int res = freenect_close_device(ctx->first);
+		if (res < 0) return res;
 	}
 
 	fnusb_shutdown(&ctx->usb);
@@ -143,6 +144,7 @@ FREENECTAPI freenect_device_flags freenect_enabled_subdevices(freenect_context *
 FREENECTAPI int freenect_open_device(freenect_context *ctx, freenect_device **dev, int index)
 {
 	int res;
+	*dev = NULL;
 	freenect_device *pdev = (freenect_device*)malloc(sizeof(freenect_device));
 	if (!pdev)
 		return -1;
@@ -170,8 +172,11 @@ FREENECTAPI int freenect_open_device(freenect_context *ctx, freenect_device **de
 
 	// Do device-specific initialization
 	if (pdev->usb_cam.dev) {
-		if (freenect_camera_init(pdev) < 0) {
-			return -1;
+		res = freenect_camera_init(pdev);
+		if (res < 0) {
+			freenect_close_device(pdev);
+			*dev = NULL;
+			return res;
 		}
 	}
 
@@ -208,7 +213,13 @@ FREENECTAPI int freenect_close_device(freenect_device *dev)
 	int res;
 
 	if (dev->usb_cam.dev) {
-		freenect_camera_teardown(dev);
+		res = freenect_camera_teardown(dev);
+		if (res < 0) return res;
+	}
+
+	if (dev->audio.running) {
+		res = freenect_stop_audio(dev);
+		if (res < 0) return res;
 	}
 
 	res = fnusb_close_subdevices(dev);

@@ -1,0 +1,15 @@
+name: Driver hardening checks
+on:
+  push:
+    branches: [feature/driver-hardening, feature/studio-driver-integration]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev
+      - run: cmake -S . -B build -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
+      - run: cmake --build build --parallel 2
+      - run: python3 tests/driver_fault_test.py
