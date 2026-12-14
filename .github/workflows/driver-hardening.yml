@@ -32,6 +32,7 @@ jobs:
             build/compile_commands.json
       - run: python3 tests/driver_fault_test.py
       - run: python3 tests/driver_protocol_test.py
+      - run: python3 tests/driver_camera_packet_test.py
   static-analysis:
     runs-on: ubuntu-24.04
     steps:

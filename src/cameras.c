@@ -85,10 +85,13 @@ struct pkt_hdr {
 
 static int stream_process(freenect_context *ctx, packet_stream *strm, uint8_t *pkt, int len, freenect_chunk_cb cb, void *user_data)
 {
-	if (len < 12)
+	if (!pkt || len < (int)sizeof(struct pkt_hdr) || !strm->raw_buf ||
+	    strm->pkt_size <= 0 || strm->frame_size <= 0 || strm->pkts_per_frame <= 0)
 		return 0;
 
-	struct pkt_hdr *hdr = (struct pkt_hdr*)pkt;
+	struct pkt_hdr header;
+	memcpy(&header, pkt, sizeof(header));
+	struct pkt_hdr *hdr = &header;
 	uint8_t *data = pkt + sizeof(*hdr);
 	int datalen = len - sizeof(*hdr);
 
@@ -132,7 +135,7 @@ static int stream_process(freenect_context *ctx, packet_stream *strm, uint8_t *p
 		FN_LOG(l_info, "[Stream %02x] Lost %d packets\n", strm->flag, lost);
 
 		FN_DEBUG("[Stream %02x] Lost %d total packets in %d frames (%f lppf)\n",
-			strm->flag, strm->lost_pkts, strm->valid_frames, (float)strm->lost_pkts / strm->valid_frames);
+			strm->flag, strm->lost_pkts, strm->valid_frames, strm->valid_frames ? (float)strm->lost_pkts / strm->valid_frames : 0.0f);
 
 		if (lost > 5 || strm->variable_length) {
 			FN_LOG(l_notice, "[Stream %02x] Lost too many packets, resyncing...\n", strm->flag);
@@ -153,6 +156,11 @@ static int stream_process(freenect_context *ctx, packet_stream *strm, uint8_t *p
 		}
 	}
 
+	if (strm->pkt_num < 0 || strm->pkt_num >= strm->pkts_per_frame ||
+	    strm->pkt_num > (strm->frame_size - 1) / strm->pkt_size) {
+		strm->synced = 0;
+		return 0;
+	}
 	int expected_pkt_size = (strm->pkt_num == strm->pkts_per_frame-1) ? strm->last_pkt_size : strm->pkt_size;
 
 	if (!strm->variable_length) {
@@ -199,11 +207,20 @@ static int stream_process(freenect_context *ctx, packet_stream *strm, uint8_t *p
 	}
 
 	// copy or chunk process the data
-	uint8_t *dbuf = strm->raw_buf + strm->pkt_num * strm->pkt_size;
+	int offset = strm->pkt_num * strm->pkt_size;
+	if (datalen > strm->frame_size - offset) {
+		strm->synced = 0;
+		return 0;
+	}
+	uint8_t *dbuf = strm->raw_buf + offset;
 	if(cb){
 		cb(strm->raw_buf,data,strm->pkt_num,datalen,user_data);
 	}else{
 		memcpy(dbuf, data, datalen);
+		/* Do not retain an earlier frame's tail in a short fixed-size packet. */
+		if (!strm->variable_length && datalen < expected_pkt_size &&
+		    expected_pkt_size <= strm->frame_size - offset)
+			memset(dbuf + datalen, 0, expected_pkt_size - datalen);
 	}
 
 	strm->pkt_num++;
@@ -260,6 +277,9 @@ static int stream_init(freenect_context *ctx, packet_stream *strm, int rlen, int
 		strm->frame_size = rlen;
 	}
 
+	/* Initialize only library-owned raw storage; caller buffers retain their contract. */
+	if (strm->split_bufs || strm->lib_buf)
+		memset(strm->raw_buf, 0, strm->frame_size);
 	strm->last_pkt_size = strm->frame_size % strm->pkt_size;
 	if (strm->last_pkt_size == 0)
 		strm->last_pkt_size = strm->pkt_size;
