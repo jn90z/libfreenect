@@ -2,6 +2,9 @@
 #include "Acquisition.hpp"
 #include "CloudView.hpp"
 #include "Geometry.hpp"
+#include "Session.hpp"
+#include <QSlider>
+#include <QSignalBlocker>
 #include <functional>
 #include <QTabWidget>
 #include <QApplication>
@@ -93,9 +96,39 @@ class StudioWindow : public QMainWindow {
     std::shared_ptr<const cv::Mat> measureFrame_;
     CloudCalibration measureCal_;
     bool measuring_=false;
+    Session session_;
+    bool playback_=false,playing_=false;
+    size_t playbackIndex_=0;
+    QSlider* timeline_=nullptr;
+    QPushButton *play_=nullptr,*openSession_=nullptr,*prev_=nullptr,*next_=nullptr;
+    QComboBox* speed_=nullptr;
+    QLabel* position_=nullptr;
+    QElapsedTimer playbackClock_,demoClock_;
+    void loadPlayback(size_t index){
+        try{
+            auto f=session_.load(index);playbackIndex_=index;frame_={};
+            frame_.depth=std::make_shared<cv::Mat>(std::move(f.depth));
+            auto v=std::make_shared<cv::Mat>(std::move(f.video));if(f.infrared)frame_.ir=v;else frame_.rgb=v;
+            frame_.infrared=f.infrared;frame_.depthTime=f.depthTime;frame_.rgbTime=f.videoTime;
+            frame_.calibration=session_.metadata().calibration;frame_.registration=session_.metadata().registration;
+            frame_.depthFrames=frame_.videoFrames=index+1;haveFrame_=true;
+            if(!measuring_)renderDepth();video_->showImage(*v);videoTitle_->setText(f.infrared?"Recorded IR":"Recorded RGB");
+            if(!cloudFrozen_)updateCloud();
+            QSignalBlocker block(timeline_);timeline_->setValue(int(index));
+            position_->setText(QString("%1 / %2").arg(qulonglong(index+1)).arg(qulonglong(session_.size())));
+            controls();
+        }catch(const std::exception& e){playing_=false;status(QString::fromUtf8(e.what()));controls();}
+    }
+    void openPlayback(){
+        QString path=QFileDialog::getExistingDirectory(this,"Open recorded session");if(path.isEmpty())return;
+        try{Session candidate;candidate.open(nativePath(path));disconnectDevice();session_=std::move(candidate);playback_=true;playing_=false;
+            timeline_->setRange(0,int(session_.size()-1));loadPlayback(0);
+            status(session_.metadata().calibration.dx>0?"Session loaded — nominal 30 FPS":"Legacy session: calibration missing; 3D and measurements unavailable");
+        }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
+    }
     cv::Mat colorFor(const FrameSnapshot& f){
         if(!f.depth||!f.rgb||f.infrared)return {};
-        if(synthetic_)return f.rgb->clone();
+        if(playback_?session_.metadata().synthetic:synthetic_)return f.rgb->clone();
         if(!f.registration||timestampDistance(f.depthTime,f.rgbTime)>1000000)return {};
         return registerColor(*f.depth,*f.rgb,*f.registration);
     }
@@ -121,12 +154,13 @@ class StudioWindow : public QMainWindow {
     cv::Mat gray_,colored_;
     void status(const QString& s){statusBar()->showMessage(s);}
     void controls(){
-        connect_->setText(running_?"Disconnect":"Connect");
+        connect_->setText(playback_?"Close session":running_?"Disconnect":"Connect");
+        if(timeline_){timeline_->setEnabled(playback_);play_->setEnabled(playback_);prev_->setEnabled(playback_);next_->setEnabled(playback_);speed_->setEnabled(playback_);play_->setText(playing_?"Pause":"Play");}
         devices_->setEnabled(!running_);cameraOnly_->setEnabled(!running_);
         mode_->setEnabled(running_&&haveFrame_&&!synthetic_);
         record_->setEnabled(running_&&haveFrame_);
         snapshot_->setEnabled(haveFrame_);
-        cloud_->setEnabled(haveFrame_&&!exporter_.busy());
+        cloud_->setEnabled(haveFrame_&&frame_.calibration.dx>0&&!exporter_.busy());
         motor_->setEnabled(running_&&haveFrame_&&!cameraOnly_->isChecked()&&!synthetic_);
         record_->setText(recorder_.active()?"Stop recording":"Start recording");
     }
@@ -140,13 +174,13 @@ class StudioWindow : public QMainWindow {
     }
     void disconnectDevice(){
         if(running_&&!synthetic_)acquisition_.stop();
-        recorder_.stop();running_=false;haveFrame_=false;frame_={};
+        recorder_.stop();playback_=playing_=false;running_=false;haveFrame_=false;frame_={};
         measuring_=false;measureFrame_.reset();measureA_.reset();video_->clearImage();depth_->clearImage();cloudView_->setFrame({},{});cloudFrame_=0;
         controls();
         auto error=acquisition_.error();status(error.empty()?"Disconnected":QString::fromStdString(error));
     }
     void connectDevice(){
-        if(running_){disconnectDevice();return;}
+        if(running_||playback_){disconnectDevice();return;}
         if(synthetic_){running_=true;lastD_=lastV_=0;fpsClock_.restart();controls();return;}
         if(devices_->currentIndex()<0){status("Select a detected Kinect first");return;}
         try{
@@ -164,6 +198,10 @@ class StudioWindow : public QMainWindow {
     }
     void tick(){
         auto msg=exporter_.poll();if(!msg.empty())status(QString::fromStdString(msg));
+        if(playback_){
+            if(playing_&&playbackClock_.elapsed()>=int(1000.0/(30*speed_->currentData().toDouble()))){playbackClock_.restart();if(playbackIndex_+1<session_.size())loadPlayback(playbackIndex_+1);else playing_=false;}
+            controls();return;
+        }
         if(!running_){controls();return;}
         if(synthetic_){
             if(!frame_.depth){
@@ -175,6 +213,8 @@ class StudioWindow : public QMainWindow {
                 }
                 frame_.depth=d;frame_.rgb=v;frame_.calibration={-.5,-.4,.002,.002};
             }
+            if(!demoClock_.isValid())demoClock_.start();
+            if(demoClock_.elapsed()<33)return;demoClock_.restart();
             ++frame_.depthFrames;++frame_.videoFrames;
             if(recorder_.active())recorder_.capture(*frame_.depth,*frame_.rgb,uint32_t(frame_.depthFrames),uint32_t(frame_.videoFrames),false);
         }else{
@@ -209,7 +249,9 @@ class StudioWindow : public QMainWindow {
                 QString parent=QFileDialog::getExistingDirectory(this,"Select recording folder");
                 if(parent.isEmpty())return;
                 QString folder=QDir(parent).filePath("session-"+QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz"));
-                recorder_.start(nativePath(folder));status("Recording to "+folder);
+                recorder_.start(nativePath(folder));
+                try{writeSessionMetadata(nativePath(folder),{frame_.calibration,frame_.registration,synthetic_});}catch(...){recorder_.stop();throw;}
+                status("Recording to "+folder);
             }
         }catch(const std::exception& e){status(QString::fromUtf8(e.what()));}
         controls();
@@ -243,6 +285,14 @@ public:
         auto *top=new QHBoxLayout;devices_=new QComboBox;cameraOnly_=new QCheckBox("Camera only");
         auto *refresh=new QPushButton("Rescan");connect_=new QPushButton("Connect");
         top->addWidget(new QLabel("Device"));top->addWidget(devices_,1);top->addWidget(refresh);top->addWidget(cameraOnly_);top->addWidget(connect_);layout->addLayout(top);
+        auto *transport=new QHBoxLayout;openSession_=new QPushButton("Open session");play_=new QPushButton("Play");prev_=new QPushButton("Previous");next_=new QPushButton("Next");timeline_=new QSlider(Qt::Horizontal);position_=new QLabel("0 / 0");speed_=new QComboBox;
+        for(double s:{.25,.5,1.,2.,4.})speed_->addItem(QString::number(s)+"x",s);speed_->setCurrentIndex(2);
+        transport->addWidget(openSession_);transport->addWidget(prev_);transport->addWidget(play_);transport->addWidget(next_);transport->addWidget(timeline_,1);transport->addWidget(position_);transport->addWidget(speed_);layout->addLayout(transport);
+        QObject::connect(openSession_,&QPushButton::clicked,this,[this]{openPlayback();});
+        QObject::connect(play_,&QPushButton::clicked,this,[this]{playing_=!playing_;playbackClock_.restart();controls();});
+        QObject::connect(prev_,&QPushButton::clicked,this,[this]{playing_=false;if(playbackIndex_>0)loadPlayback(playbackIndex_-1);});
+        QObject::connect(next_,&QPushButton::clicked,this,[this]{playing_=false;if(playbackIndex_+1<session_.size())loadPlayback(playbackIndex_+1);});
+        QObject::connect(timeline_,&QSlider::valueChanged,this,[this](int v){if(playback_){playing_=false;loadPlayback(size_t(v));}});
         tabs_=new QTabWidget;auto *viewPage=new QWidget;auto *views=new QHBoxLayout(viewPage);
         auto *left=new QVBoxLayout;videoTitle_=new QLabel("RGB camera");video_=new ImagePane("No signal");left->addWidget(videoTitle_);left->addWidget(video_,1);views->addLayout(left,1);
         auto *right=new QVBoxLayout;right->addWidget(new QLabel("Depth map — click to measure"));depth_=new ImagePane("No signal");right->addWidget(depth_,1);views->addLayout(right,1);tabs_->addTab(viewPage,"Live cameras");
@@ -266,7 +316,7 @@ public:
         depth_->picked=[this](int x,int y,std::shared_ptr<const cv::Mat> image){pick(x,y,std::move(image));};
         QObject::connect(measure,&QPushButton::clicked,this,[this]{
             if(measuring_){measuring_=false;measureFrame_.reset();measureA_.reset();measurement_->setText("Measurement inactive");renderDepth();return;}
-            if(!frame_.depth)return;tabs_->setCurrentIndex(0);renderDepth();measureFrame_=frame_.depth;measureCal_=frame_.calibration;measureA_.reset();measuring_=true;measurement_->setText("Frozen depth — select point A");
+            if(!frame_.depth||frame_.calibration.dx<=0){status("Calibration unavailable");return;}tabs_->setCurrentIndex(0);renderDepth();measureFrame_=frame_.depth;measureCal_=frame_.calibration;measureA_.reset();measuring_=true;measurement_->setText("Frozen depth — select point A");
         });
         motor_=new QGroupBox("Motor / LED");auto *ml=new QHBoxLayout(motor_);
         for(auto item:std::vector<std::pair<QString,char>>{{"Tilt up",'w'},{"Tilt down",'x'},{"Green",'1'},{"Red",'2'},{"Yellow",'3'}}){
@@ -282,7 +332,7 @@ public:
         QObject::connect(cloud_,&QPushButton::clicked,this,[this]{saveCloud();});
         QObject::connect(range_,qOverload<int>(&QSpinBox::valueChanged),this,[this](int){renderDepth();});
         QObject::connect(&timer_,&QTimer::timeout,this,[this]{tick();});
-        fpsClock_.start();timer_.start(33);
+        fpsClock_.start();timer_.start(8);
         if(demo){running_=true;devices_->addItem("Synthetic demo");refresh->setEnabled(false);status("Synthetic demo — no hardware");}
         else scan();
         controls();

@@ -11,5 +11,5 @@ class CloudExporter {
 public:
     bool busy() const;
     std::string poll();
-    bool start(const std::filesystem::path& path,const cv::Mat& depth,CloudCalibration cal);
+    bool start(const std::filesystem::path& path,const cv::Mat& depth,CloudCalibration cal,const cv::Mat& color={});
 };

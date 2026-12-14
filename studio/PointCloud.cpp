@@ -51,7 +51,7 @@ std::string CloudExporter::poll(){
     try{return "Saved "+std::to_string(job_.get())+" points to PLY";}
     catch(const std::exception& e){return std::string("PLY export failed: ")+e.what();}
 }
-bool CloudExporter::start(const std::filesystem::path& path,const cv::Mat& depth,CloudCalibration cal){
+bool CloudExporter::start(const std::filesystem::path& path,const cv::Mat& depth,CloudCalibration cal,const cv::Mat& color){
     if(job_.valid()||depth.empty())return false;
     job_=std::async(std::launch::async,[path,depth,cal,color]{return writeBinaryPly(path,depth,cal,color);});return true;
 }
