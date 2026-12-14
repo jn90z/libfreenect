@@ -21,3 +21,6 @@ Baseline: ff2b5f9 (working Studio master). Original upstream preserved in archiv
 | M15 | High | registration.c | Review all mapping bounds, invalid depths and calibration fixtures | Deferred: differential testing against Studio and upstream |
 
 First-pass edits intentionally avoid changing camera packet layout, transfer timing, motor tags or firmware acknowledgement policy. Existing Linux, Windows Studio and driver CI enabled for the modernization branch. Previous master remains unchanged. Hardware validation, full module review and dedicated new regression tests are still required.
+
+## Protocol regression harness
+Added a sanitizer-enabled mocked transport harness exercising all 65,527 invalid uint16 audio channel values, nine supported channel copies, invalid camera command buffers, short output/input transfers, transport errors, valid camera reply, null/truncated/overflowing firmware images, and short/valid firmware status replies. Fixed the invalid-memory-image path to return deterministic -EINVAL rather than potentially zero when errno is unset. The harness extracts production function bodies and uses mock structures; real USB, enumeration allocation injection, firmware file I/O and ABI/layout verification remain outstanding. CI verification pending.

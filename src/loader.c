@@ -259,7 +259,7 @@ FN_INTERNAL int upload_firmware_from_memory(fnusb_dev* dev, unsigned char * fw_f
     
 	if (!fw_from_mem || fw_size_in_btyes > INT_MAX || fw_size_in_btyes < sizeof(firmware_header)) {
 		FN_ERROR("upload_firmware: firmware image too small, has no header?\n");
-		return -errno;
+		return -EINVAL;
 	}
     
     memcpy(&fwheader, readPtr, sizeof(firmware_header));
