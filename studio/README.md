@@ -57,3 +57,6 @@ Open a session folder containing frames.csv, then use Play/Pause, Previous/Next,
 
 ## Portable Windows preview package
 The Windows job installs Qt 6.8.3, caches vcpkg binary packages, builds both viewers, runs CTest, stages DLLs and Qt plugins using windeployqt, and runs the staged synthetic GUI smoke test with a reduced PATH. Download the `Kinect-Studio-Windows-x64-preview` artifact only after its job passes. See [Windows setup](packaging/WINDOWS.md). This is an unsigned development package, not a released installer.
+
+## Alpha acceptance
+See [acceptance checklist](ALPHA_ACCEPTANCE.md) and [draft release notes](RELEASE_NOTES_ALPHA.md). v0.1.0-alpha is a proposed milestone, not a published release. Windows packaging and hardware validation remain gates.
