@@ -7,10 +7,28 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {cc: gcc, cxx: g++, config: Release}
+          - {cc: clang, cxx: clang++, config: Debug}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev
-      - run: cmake -S . -B build -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
-      - run: cmake --build build --parallel 2
+      - run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev clang
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_EXAMPLES=OFF -DBUILD_FAKENECT=OFF -DBUILD_C_SYNC=OFF -DBUILD_CPP=OFF
+      - run: |
+          set -o pipefail
+          cmake --build build --parallel 2 2>&1 | tee driver-build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-diagnostics-${{ matrix.cc }}-${{ matrix.config }}
+          path: |
+            driver-build.log
+            build/compile_commands.json
       - run: python3 tests/driver_fault_test.py
       - run: python3 tests/driver_protocol_test.py

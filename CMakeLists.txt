@@ -30,13 +30,13 @@
 # CMake directives
 ######################################################################################
 
-cmake_minimum_required(VERSION 2.8.12...3.12)
+cmake_minimum_required(VERSION 3.16)
 
 ######################################################################################
 # Project declaration and options
 ######################################################################################
 
-PROJECT(libfreenect)
+project(libfreenect VERSION 0.7.5 LANGUAGES C CXX)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake_modules/")
 
@@ -98,27 +98,9 @@ SET(EXECUTABLE_OUTPUT_PATH ${CMAKE_BINARY_DIR}/bin)
 SET(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR}/lib)
 SET(DOC_OUTPUT_PATH ${CMAKE_BINARY_DIR}/doc)
 
-if    (MSVC)
-  set(C_FLAGS_WARNING "-W4")
-else  ()
-  set(C_FLAGS_WARNING "-Wall")
-endif (MSVC)
-
-set(C_CXX_FLAGS_DEFAULT "${C_FLAGS_WARNING} -O2")
-
-# These defaults can be overriden by -DCMAKE_C_FLAGS=""
-set(CMAKE_C_FLAGS "${C_CXX_FLAGS_DEFAULT} ${CMAKE_C_FLAGS}")
-# C Configurations
-SET(CMAKE_C_FLAGS_DEBUG   "${CMAKE_C_FLAGS} -O0 -g -DDEBUG=1")
-SET(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS}")
-SET(CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELEASE} -g")
-
-# These defaults can be overriden by -DCMAKE_CXX_FLAGS=""
-set(CMAKE_CXX_FLAGS "${C_CXX_FLAGS_DEFAULT} ${CMAKE_CXX_FLAGS}")
-# C++ Configurations
-SET(CMAKE_CXX_FLAGS_DEBUG   "${CMAKE_CXX_FLAGS} -O0 -g -DDEBUG=1")
-SET(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS}")
-SET(CMAKE_CXX_FLAGS_RELWITHDEBINFO "${CMAKE_CXX_FLAGS_RELEASE} -g")
+# Keep CMake's native Debug/Release/RelWithDebInfo flags and caller overrides.
+# Warning and language policies are applied to the driver targets in src/.
+option(FREENECT_STRICT_WARNINGS "Treat driver compiler warnings as errors (opt-in)" OFF)
 
 # Pretty much everyone is going to need the main includes
 include_directories (${CMAKE_CURRENT_SOURCE_DIR}/include)

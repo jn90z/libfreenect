@@ -35,9 +35,25 @@ set_target_properties (freenectstatic PROPERTIES OUTPUT_NAME freenect)
 IF(WIN32)
   set_target_properties(freenectstatic PROPERTIES OUTPUT_NAME freenectstatic)
 ENDIF()
-IF(UNIX AND NOT APPLE)
-  SET_TARGET_PROPERTIES (freenectstatic PROPERTIES COMPILE_FLAGS "-fPIC")
-ENDIF()
+set_target_properties(freenectstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
+foreach(driver_target IN ITEMS freenect freenectstatic)
+  set_target_properties(${driver_target} PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS ON)
+  target_compile_definitions(${driver_target} PRIVATE $<$<CONFIG:Debug>:DEBUG=1>)
+  if(MSVC)
+    target_compile_options(${driver_target} PRIVATE /W4)
+    if(FREENECT_STRICT_WARNINGS)
+      target_compile_options(${driver_target} PRIVATE /WX)
+    endif()
+  elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${driver_target} PRIVATE -Wall -Wextra)
+    if(FREENECT_STRICT_WARNINGS)
+      target_compile_options(${driver_target} PRIVATE -Werror)
+    endif()
+  endif()
+endforeach()
 install (TARGETS freenectstatic
   DESTINATION "${PROJECT_LIBRARY_INSTALL_DIR}")
 
