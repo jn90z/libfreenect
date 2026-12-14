@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Acquisition.hpp"
+#include "CloudView.hpp"
+#include <QTabWidget>
 #include <QApplication>
 #include <QMainWindow>
 #include <QLabel>
@@ -78,6 +80,10 @@ class StudioWindow : public QMainWindow {
     QTimer timer_;
     QElapsedTimer fpsClock_;
     ImagePane *video_=nullptr,*depth_=nullptr;
+    QTabWidget* tabs_=nullptr;
+    CloudView* cloudView_=nullptr;
+    uint64_t cloudFrame_=0;
+    bool cloudFrozen_=false;
     QLabel *videoTitle_=nullptr,*metrics_=nullptr;
     QPushButton *connect_=nullptr,*record_=nullptr,*mode_=nullptr,*snapshot_=nullptr,*cloud_=nullptr;
     QComboBox *devices_=nullptr;
@@ -111,12 +117,13 @@ class StudioWindow : public QMainWindow {
     void disconnectDevice(){
         if(running_&&!synthetic_)acquisition_.stop();
         recorder_.stop();running_=false;haveFrame_=false;frame_={};
-        video_->clearImage();depth_->clearImage();
+        video_->clearImage();depth_->clearImage();cloudView_->setFrame({},{});cloudFrame_=0;
         controls();
         auto error=acquisition_.error();status(error.empty()?"Disconnected":QString::fromStdString(error));
     }
     void connectDevice(){
         if(running_){disconnectDevice();return;}
+        if(synthetic_){running_=true;lastD_=lastV_=0;fpsClock_.restart();controls();return;}
         if(devices_->currentIndex()<0){status("Select a detected Kinect first");return;}
         try{
             acquisition_.start(devices_->currentData().toInt(),!cameraOnly_->isChecked(),1000000);
@@ -151,7 +158,9 @@ class StudioWindow : public QMainWindow {
             frame_=acquisition_.snapshot();
         }
         if(!recorder_.error().empty()){recorder_.stop();status(QString::fromStdString(recorder_.error()));}
-        if(frame_.depth){haveFrame_=true;}
+        haveFrame_=bool(frame_.depth);
+        if(!frame_.depth){depth_->clearImage();if(!cloudFrozen_)cloudView_->setFrame({},{});}
+        if(tabs_->currentIndex()==1&&!cloudFrozen_&&frame_.depth&&cloudFrame_!=frame_.depthFrames){cloudView_->setFrame(frame_.depth,frame_.calibration);cloudFrame_=frame_.depthFrames;}
         if(frame_.depthFrames!=lastD_){renderDepth();lastD_=frame_.depthFrames;}
         if(frame_.videoFrames!=lastV_){
             auto v=frame_.infrared?frame_.ir:frame_.rgb;
@@ -210,9 +219,19 @@ public:
         auto *top=new QHBoxLayout;devices_=new QComboBox;cameraOnly_=new QCheckBox("Camera only");
         auto *refresh=new QPushButton("Rescan");connect_=new QPushButton("Connect");
         top->addWidget(new QLabel("Device"));top->addWidget(devices_,1);top->addWidget(refresh);top->addWidget(cameraOnly_);top->addWidget(connect_);layout->addLayout(top);
-        auto *views=new QHBoxLayout;
+        tabs_=new QTabWidget;auto *viewPage=new QWidget;auto *views=new QHBoxLayout(viewPage);
         auto *left=new QVBoxLayout;videoTitle_=new QLabel("RGB camera");video_=new ImagePane("No signal");left->addWidget(videoTitle_);left->addWidget(video_,1);views->addLayout(left,1);
-        auto *right=new QVBoxLayout;right->addWidget(new QLabel("Depth map — click to measure"));depth_=new ImagePane("No signal");right->addWidget(depth_,1);views->addLayout(right,1);layout->addLayout(views,1);
+        auto *right=new QVBoxLayout;right->addWidget(new QLabel("Depth map — click to measure"));depth_=new ImagePane("No signal");right->addWidget(depth_,1);views->addLayout(right,1);tabs_->addTab(viewPage,"Live cameras");
+        auto *cloudPage=new QWidget;auto *cl=new QVBoxLayout(cloudPage);auto *ct=new QHBoxLayout;
+        auto *stride=new QSpinBox;stride->setRange(1,8);stride->setValue(3);auto *size=new QSpinBox;size->setRange(1,5);size->setValue(2);
+        auto *freeze=new QCheckBox("Freeze cloud");auto *reset=new QPushButton("Reset view");
+        ct->addWidget(new QLabel("Sampling step"));ct->addWidget(stride);ct->addWidget(new QLabel("Point size"));ct->addWidget(size);ct->addWidget(freeze);ct->addStretch();ct->addWidget(reset);cl->addLayout(ct);
+        cloudView_=new CloudView;cl->addWidget(cloudView_,1);tabs_->addTab(cloudPage,"3D point cloud");layout->addWidget(tabs_,1);
+        QObject::connect(stride,qOverload<int>(&QSpinBox::valueChanged),cloudView_,&CloudView::setStride);
+        QObject::connect(size,qOverload<int>(&QSpinBox::valueChanged),cloudView_,&CloudView::setPointSize);
+        QObject::connect(reset,&QPushButton::clicked,cloudView_,&CloudView::resetView);
+        QObject::connect(freeze,&QCheckBox::toggled,this,[this](bool checked){cloudFrozen_=checked;if(!checked)cloudFrame_=0;});
+        QObject::connect(tabs_,&QTabWidget::currentChanged,this,[this](int i){if(i==1&&!cloudFrozen_){cloudView_->setFrame(frame_.depth,frame_.calibration);cloudFrame_=frame_.depthFrames;}});
         auto *tools=new QHBoxLayout;
         mode_=new QPushButton("RGB / IR");record_=new QPushButton("Start recording");snapshot_=new QPushButton("Save snapshots");cloud_=new QPushButton("Export PLY");
         tools->addWidget(mode_);tools->addWidget(record_);tools->addWidget(snapshot_);tools->addWidget(cloud_);
@@ -236,6 +255,7 @@ public:
         else scan();
         controls();
     }
+    bool smokeCloud(){tabs_->setCurrentIndex(1);cloudView_->repaint();return cloudView_->pointCount()>0;}
     ~StudioWindow()override{timer_.stop();disconnectDevice();}
     void closeEvent(QCloseEvent* e)override{timer_.stop();disconnectDevice();e->accept();}
 };
@@ -244,6 +264,6 @@ int main(int argc,char** argv){
     QApplication app(argc,argv);
     const bool smoke=app.arguments().contains("--smoke-test");
     StudioWindow window(smoke||app.arguments().contains("--demo"));window.show();
-    if(smoke)QTimer::singleShot(400,&app,&QApplication::quit);
+    if(smoke)QTimer::singleShot(400,&app,[&]{app.exit(window.smokeCloud()?0:1);});
     return app.exec();
 }
