@@ -59,29 +59,3 @@ Get-ChildItem $dest -Recurse -File | ForEach-Object {
     $hash = Get-FileHash $_.FullName -Algorithm SHA256
     "$($hash.Hash.ToLower())  $($_.FullName.Substring($dest.Length+1).Replace('\','/'))"
 } | Set-Content (Join-Path $dest 'SHA256SUMS.txt') -Encoding ascii
- } | ForEach-Object {
-        $relative = $_.FullName.Substring($base.Length+1)
-        $target = Join-Path $dir $relative
-        New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
-        Copy-Item $_.FullName $target
-    }
-}
-$qtLicenses = Join-Path $env:QT_ROOT_DIR 'LICENSES'
-if (Test-Path $qtLicenses) { Copy-Item $qtLicenses (Join-Path $licenses 'Qt') -Recurse }
-# Do not rely on the development Qt or vcpkg PATH during the staged smoke test.
-$env:PATH = "$dest;$env:SystemRoot\System32;$env:SystemRoot"
-$env:QT_PLUGIN_PATH = ''
-$env:QT_QPA_PLATFORM_PLUGIN_PATH = ''
-$env:QT_QPA_PLATFORM = 'offscreen'
-Push-Location $dest
-try {
-    & .\kinect-studio.exe --help
-    if ($LASTEXITCODE -ne 0) { throw 'CLI smoke test failed' }
-    $p = Start-Process -FilePath (Join-Path $dest 'kinect-studio-qt.exe') -ArgumentList '--smoke-test' -PassThru
-    if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'GUI smoke test timed out' }
-    if ($p.ExitCode -ne 0) { throw "GUI smoke test failed: $($p.ExitCode)" }
-} finally { Pop-Location }
-Get-ChildItem $dest -Recurse -File | ForEach-Object {
-    $hash = Get-FileHash $_.FullName -Algorithm SHA256
-    "$($hash.Hash.ToLower())  $($_.FullName.Substring($dest.Length+1).Replace('\','/'))"
-} | Set-Content (Join-Path $dest 'SHA256SUMS.txt') -Encoding ascii
